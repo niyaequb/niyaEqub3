@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Member\JoinEqubRequest;
 use App\Http\Resources\Api\EqubMembershipResource;
 use App\Models\EqubMembership;
+use App\Services\Equb\EqubLeaveService;
 use App\Services\EqubMembershipService;
 use App\Services\FcmService;
 use App\Services\Payments\PaymentSettlementService;
@@ -135,7 +136,12 @@ class EqubMembershipController extends Controller
     }
 
     /**
-     * Leave an Equb group if no payments have been made.
+     * Leave an Equb group.
+     *
+     * With nothing paid the member leaves at once. With contributions paid
+     * (and no win) a leave request is created and waits for an admin; the
+     * response then has `pending: true` and the refund figures. A member who
+     * has won cannot leave.
      */
     public function leave(Request $request, EqubMembership $equbMembership): JsonResponse
     {
@@ -159,8 +165,13 @@ class EqubMembershipController extends Controller
             ], 403);
         }
 
-        $service = app(EqubMembershipService::class);
-        $result = $service->leaveEqub($equbMembership);
+        // Nothing paid: leaves straight away. Paid but not won: a leave
+        // request is opened for an admin to approve, and the refund is what
+        // they paid less the company fee. Won: refused. See EqubLeaveService.
+        $result = app(EqubLeaveService::class)->request(
+            $equbMembership,
+            $request->input('reason')
+        );
 
         if (! $result['success']) {
             return response()->json(['status' => 'error', 'message' => $result['message']], 422);
@@ -169,6 +180,8 @@ class EqubMembershipController extends Controller
         return response()->json([
             'status'  => 'success',
             'message' => $result['message'],
+            'pending' => (bool) ($result['pending'] ?? false),
+            'leave_request' => isset($result['request']) ? $result['request']->toApiArray() : null,
         ]);
     }
 }

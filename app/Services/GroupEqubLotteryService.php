@@ -90,11 +90,24 @@ class GroupEqubLotteryService
         // Every active place across every candidate group, measured in one
         // pass. Screening group by group would run a payments query per
         // family and turn a forty-group Equb into forty round trips.
-        $memberships = \App\Models\EqubMembership::query()
+        //
+        // Company seats are left out of the engine: the company funds them,
+        // so they can never be "in arrears" and must never hold a group
+        // back. They are added back below as head-count and as a neutral
+        // share of the weight. Members waiting on a leave request are left
+        // out entirely — they are on their way out and cannot win.
+        $allActive = \App\Models\EqubMembership::query()
             ->with(['cohort', 'equbGroup', 'member', 'sponsor'])
             ->whereIn('equb_group_id', $groups->pluck('id'))
             ->where('status', \App\Enums\EqubMembershipStatus::Active)
+            ->whereDoesntHave('leaveRequests', fn ($q) => $q->where('status', \App\Models\EqubLeaveRequest::STATUS_PENDING))
             ->get();
+
+        $companySeatsByGroup = $allActive
+            ->filter(fn ($m): bool => $m->isCompanySeat())
+            ->countBy('equb_group_id');
+
+        $memberships = $allActive->reject(fn ($m): bool => $m->isCompanySeat())->values();
 
         // Which group each place belongs to, as a lookup rather than a search
         // per entry. firstWhere() inside the grouping turns a four-hundred
@@ -108,10 +121,23 @@ class GroupEqubLotteryService
         $allowedInArrears = $this->rules->groupMaxMembersInArrears();
         $minEligible = $this->rules->groupMinEligibleMembers();
 
-        return $groups->map(function (EqubGroup $group) use ($entriesByGroup, $allowedInArrears, $minEligible): array {
+        return $groups->map(function (EqubGroup $group) use ($entriesByGroup, $allowedInArrears, $minEligible, $companySeatsByGroup): array {
             $entries = $entriesByGroup->get($group->id, collect());
             $blockers = $entries->filter(fn (DrawEntry $e): bool => $e->blocksGroup())->values();
             $eligibleEntries = $entries->filter(fn (DrawEntry $e): bool => $e->eligible);
+            $companySeats = (int) $companySeatsByGroup->get($group->id, 0);
+
+            // Company seats carry the average weight of the group's own
+            // eligible members: a 1 + 2 company group competes as a group
+            // of three, without the company making it luckier or unluckier
+            // than its real member's own record.
+            $memberWeight = (float) $eligibleEntries->sum(fn (DrawEntry $e): float => $e->weight);
+            $averageWeight = $eligibleEntries->isNotEmpty() ? $memberWeight / $eligibleEntries->count() : 0.0;
+            $weight = $memberWeight + $companySeats * $averageWeight;
+
+            // The head-count the draw uses: members still in it plus company
+            // seats. Kept on the model too, since balanceToTarget() reads it.
+            $group->head_count = $entries->count() + $companySeats;
 
             $reason = match (true) {
                 $entries->isEmpty() => __('filament.lottery.group_no_members'),
@@ -132,8 +158,10 @@ class GroupEqubLotteryService
                 // A group of five punctual payers therefore outweighs a group
                 // of five who scrape in late, and a bigger group outweighs a
                 // smaller one — which is right, since it is also risking more.
-                'weight' => round((float) $eligibleEntries->sum(fn (DrawEntry $e): float => $e->weight), 4),
+                'weight' => round($weight, 4),
                 'head_count' => (int) $group->head_count,
+                'member_seats' => $entries->count(),
+                'company_seats' => $companySeats,
                 'entries' => $entries,
                 'blockers' => $blockers,
                 'reason' => $reason,
@@ -352,8 +380,15 @@ class GroupEqubLotteryService
                 ]);
 
                 foreach ($winners as $index => $group) {
-                    // Every member of a winning group is a winner of the round.
-                    foreach ($group->activeMemberships as $position => $membership) {
+                    // Every member of a winning group is a winner of the round,
+                    // company seats included (their share goes back to the
+                    // company). A member waiting on a leave request is not:
+                    // they are on their way out with a refund.
+                    $places = $group->activeMemberships()
+                        ->whereDoesntHave('leaveRequests', fn ($q) => $q->where('status', \App\Models\EqubLeaveRequest::STATUS_PENDING))
+                        ->get();
+
+                    foreach ($places as $position => $membership) {
                         EqubDrawWinner::create([
                             'equb_draw_id' => $draw->id,
                             'equb_membership_id' => $membership->id,
@@ -428,6 +463,8 @@ class GroupEqubLotteryService
                 'group_id' => $row['group']->id,
                 'name' => $row['group']->name,
                 'head_count' => $row['head_count'],
+                'member_seats' => $row['member_seats'] ?? $row['head_count'],
+                'company_seats' => $row['company_seats'] ?? 0,
                 'weight' => $row['weight'],
                 'eligible' => $row['eligible'],
                 'reason' => $row['reason'],

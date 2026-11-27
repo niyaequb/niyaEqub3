@@ -108,9 +108,9 @@ class MyEqubGroupController extends Controller
                 'draws',
                 // Counted here rather than looked up per group in the resource,
                 // which would be one query per card on the list screen.
-                'memberships as responsibility_seats_count' => fn ($q) => $q->whereNull('member_id'),
+                'memberships as responsibility_seats_count' => fn ($q) => $q->whereNull('member_id')->where('is_company_seat', false),
                 'memberships as my_responsibility_seats_count' => fn ($q) => $q
-                    ->whereNull('member_id')
+                    ->whereNull('member_id')->where('is_company_seat', false)
                     ->where('sponsor_member_id', $member->id),
             ]);
 
@@ -305,9 +305,9 @@ class MyEqubGroupController extends Controller
             'memberships' => fn ($q) => $q->where('member_id', $member->id)->with(['payments', 'winsAsWinner']),
         ])->loadCount([
             'draws',
-            'memberships as responsibility_seats_count' => fn ($q) => $q->whereNull('member_id'),
+            'memberships as responsibility_seats_count' => fn ($q) => $q->whereNull('member_id')->where('is_company_seat', false),
             'memberships as my_responsibility_seats_count' => fn ($q) => $q
-                ->whereNull('member_id')
+                ->whereNull('member_id')->where('is_company_seat', false)
                 ->where('sponsor_member_id', $member->id),
         ]);
 

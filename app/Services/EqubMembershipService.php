@@ -56,6 +56,12 @@ class EqubMembershipService
         //     return ['success' => false, 'message' => 'Group is full.'];
         // }
 
+        // A Group Equb with a member closing time stops taking people once it
+        // passes; the company fills any seats still empty at that point.
+        if ($blocked = $this->groupJoinBlockReason($group)) {
+            return ['success' => false, 'message' => $blocked];
+        }
+
         $existing = EqubMembership::where('equb_group_id', $equbGroupId)
             ->where('member_id', $memberId)
             ->whereIn('status', [EqubMembershipStatus::Active, EqubMembershipStatus::Completed])
@@ -141,6 +147,10 @@ class EqubMembershipService
             return ['success' => false, 'message' => 'This Equb is closed.'];
         }
 
+        if ($blocked = $this->groupJoinBlockReason($group)) {
+            return ['success' => false, 'message' => $blocked];
+        }
+
         $amount = (float) $group->fixed_contribution_amount;
         $frequency = (int) $group->contribution_frequency_days;
 
@@ -181,6 +191,66 @@ class EqubMembershipService
 
             return ['success' => false, 'message' => 'Could not add '.$name.' to this Equb.'];
         }
+    }
+
+    /**
+     * Why nobody new can take a seat in this Group Equb, or null if they can.
+     *
+     * Only Group Equbs that were given a target member count or a closing
+     * time are affected; every other group behaves exactly as before.
+     */
+    public function groupJoinBlockReason(EqubGroup $group): ?string
+    {
+        if (! $group->isMemberCreated()) {
+            return null;
+        }
+
+        if ($group->membersClosed() || $group->isCompanyFilled()) {
+            return 'Joining has closed for this group.';
+        }
+
+        if ($group->max_members && $group->seatsToFill() <= 0) {
+            return 'This group is full.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Open a company-funded seat in a Group Equb.
+     *
+     * Used when the member closing time passes with seats still empty (see
+     * CompanySeatService). Same money as every other seat — contribution,
+     * frequency, cohort, end date — but no member and no sponsor: the
+     * company funds it, and its share of a win goes back to the company.
+     *
+     * Runs inside the caller's transaction.
+     */
+    public function createCompanySeat(EqubGroup $group): EqubMembership
+    {
+        $amount = (float) ($group->fixed_contribution_amount ?: $group->contributionPerPerson());
+        $frequency = max(1, (int) $group->contribution_frequency_days);
+        $joinDate = now();
+        $cohort = $this->resolveCohort($group, $joinDate);
+
+        $membership = EqubMembership::create([
+            'equb_group_id' => $group->id,
+            'member_id' => null,
+            'sponsor_member_id' => null,
+            'is_company_seat' => true,
+            'responsibility_name' => 'Niya company seat',
+            'role' => \App\Enums\EqubMembershipRole::Member,
+            'cohort_id' => $cohort->id,
+            'contribution_amount' => $amount,
+            'contribution_frequency_days' => $frequency,
+            'join_date' => $joinDate,
+            'calculated_end_date' => $this->calculateEndDate($group, $joinDate, $frequency),
+            'status' => EqubMembershipStatus::Active,
+        ]);
+
+        $group->increment('current_members_count');
+
+        return $membership;
     }
 
     /**

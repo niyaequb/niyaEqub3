@@ -80,7 +80,7 @@ class EqubMembershipsTable
                     ->trueLabel('Only responsibility places')
                     ->falseLabel('Only real members')
                     ->queries(
-                        true: fn (Builder $q): Builder => $q->whereNull('member_id'),
+                        true: fn (Builder $q): Builder => $q->whereNull('member_id')->where('is_company_seat', false),
                         false: fn (Builder $q): Builder => $q->whereNotNull('member_id'),
                         blank: fn (Builder $q): Builder => $q,
                     ),

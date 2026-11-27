@@ -45,7 +45,7 @@ class EditMemberEqubGroup extends EditRecord
         // move somebody else's obligation.
         $data['responsibility_people'] = EqubMembership::query()
             ->where('equb_group_id', $this->record->id)
-            ->whereNull('member_id')
+            ->whereNull('member_id')->where('is_company_seat', false)
             ->where('sponsor_member_id', $this->record->owner_member_id)
             ->orderBy('id')
             ->get()
@@ -153,7 +153,7 @@ class EditMemberEqubGroup extends EditRecord
 
         $existing = EqubMembership::query()
             ->where('equb_group_id', $this->record->id)
-            ->whereNull('member_id')
+            ->whereNull('member_id')->where('is_company_seat', false)
             ->where('sponsor_member_id', $owner->id)
             ->get()
             ->keyBy('id');

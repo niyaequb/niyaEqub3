@@ -69,6 +69,14 @@ Schedule::command('payments:match-statements')
 // Report printing is checked every minute rather than at fixed times: each
 // schedule carries its own run_at, so the command decides what is due. Nothing
 // happens on a tick with no due schedules beyond one indexed query.
+// Group Equbs whose member closing time has passed get their empty seats
+// filled by the company, so the members who joined are not left waiting for
+// a full group. One indexed query on a quiet minute.
+Schedule::command('equb:fill-company-seats')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();
+
 Schedule::command('reports:run-scheduled-prints')
     ->everyMinute()
     ->withoutOverlapping()

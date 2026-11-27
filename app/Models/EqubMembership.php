@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
 
 class EqubMembership extends Model
 {
-    protected $fillable = ['equb_group_id', 'member_id', 'role', 'invited_by_member_id', 'cohort_id', 'contribution_amount', 'contribution_frequency_days', 'join_date', 'calculated_end_date', 'draw_position', 'has_won', 'win_date', 'status', 'last_overdue_notified_at', 'sponsor_member_id', 'responsibility_name', 'responsibility_phone', 'responsibility_relation', 'responsibility_note', 'draw_blocked_until', 'draw_block_reason', 'fraud_flagged_at', 'termination_requested_at', 'called_at', 'called_by'];
+    protected $fillable = ['equb_group_id', 'member_id', 'role', 'invited_by_member_id', 'cohort_id', 'contribution_amount', 'contribution_frequency_days', 'join_date', 'calculated_end_date', 'draw_position', 'has_won', 'win_date', 'status', 'last_overdue_notified_at', 'sponsor_member_id', 'responsibility_name', 'responsibility_phone', 'responsibility_relation', 'responsibility_note', 'draw_blocked_until', 'draw_block_reason', 'fraud_flagged_at', 'termination_requested_at', 'called_at', 'called_by', 'is_company_seat'];
 
     protected function casts(): array
     {
@@ -30,6 +30,7 @@ class EqubMembership extends Model
             'fraud_flagged_at' => 'datetime',
             'termination_requested_at' => 'datetime',
             'called_at' => 'datetime',
+            'is_company_seat' => 'boolean',
         ];
     }
 
@@ -53,6 +54,25 @@ class EqubMembership extends Model
     public function latestCallLog(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(CallCenterLog::class, 'equb_membership_id')->latestOfMany();
+    }
+
+    /** Every leave request this place has made, newest first. */
+    public function leaveRequests(): HasMany
+    {
+        return $this->hasMany(EqubLeaveRequest::class, 'equb_membership_id')->latest();
+    }
+
+    /** The leave request still waiting for an admin, if there is one. */
+    public function pendingLeaveRequest(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(EqubLeaveRequest::class, 'equb_membership_id')
+            ->where('status', EqubLeaveRequest::STATUS_PENDING)
+            ->latestOfMany();
+    }
+
+    public function hasPendingLeaveRequest(): bool
+    {
+        return $this->leaveRequests()->where('status', EqubLeaveRequest::STATUS_PENDING)->exists();
     }
 
     public function terminations(): HasMany
@@ -154,13 +174,39 @@ class EqubMembership extends Model
 
     public function isResponsibilitySeat(): bool
     {
-        return $this->member_id === null;
+        return $this->member_id === null && ! $this->is_company_seat;
+    }
+
+    // ------------------------------------------------------------------
+    // Company seats
+    //
+    // When a Group Equb's member closing time passes with seats still empty,
+    // the company takes them (see FillCompanySeatsCommand). Such a seat has
+    // no member and no sponsor: the company funds it, it never blocks the
+    // group for arrears, and if the group wins, its share goes back to the
+    // company rather than to anybody in the circle.
+    // ------------------------------------------------------------------
+
+    public function isCompanySeat(): bool
+    {
+        return (bool) $this->is_company_seat;
+    }
+
+    public function scopeCompanySeats($query)
+    {
+        return $query->where('is_company_seat', true);
+    }
+
+    /** Everyone except company seats: the people who actually pay in. */
+    public function scopeMemberSeats($query)
+    {
+        return $query->where(fn ($q) => $q->where('is_company_seat', false)->orWhereNull('is_company_seat'));
     }
 
     /** Seats held on someone else's behalf. */
     public function scopeResponsibilitySeats($query)
     {
-        return $query->whereNull('member_id');
+        return $query->whereNull('member_id')->where('is_company_seat', false);
     }
 
     /** Memberships belonging to a real Niya account. */
@@ -206,6 +252,10 @@ class EqubMembership extends Model
      */
     public function displayName(): string
     {
+        if ($this->isCompanySeat()) {
+            return 'Niya company seat';
+        }
+
         if ($this->isResponsibilitySeat()) {
             return trim((string) $this->responsibility_name) ?: 'Responsibility seat';
         }
@@ -297,6 +347,84 @@ class EqubMembership extends Model
     public function canExit(): bool
     {
         return $this->exitBlockReason() === null;
+    }
+
+    // ------------------------------------------------------------------
+    // Leave requests
+    //
+    // exitBlockReason() above is the rule for leaving INSTANTLY, which
+    // deletes the membership and is only safe with nothing paid. A member
+    // who has paid but not won may still leave — by asking. The request
+    // waits for an admin, and on approval they get back what they paid less
+    // the company fee. These methods are that second path.
+    // ------------------------------------------------------------------
+
+    /**
+     * Why this place cannot ask to leave, or null if it may.
+     *
+     * Winning is the hard line: once the pot has been collected the money
+     * belongs to everyone still waiting.
+     */
+    public function leaveRequestBlockReason(): ?string
+    {
+        if ($this->isCompanySeat()) {
+            return 'Company seats cannot leave.';
+        }
+
+        if ($this->status !== EqubMembershipStatus::Active) {
+            return 'This Equb membership is no longer active.';
+        }
+
+        if ($this->hasReceivedPayout()) {
+            return $this->exitBlockReason()
+                ?? 'You have already won this Equb, so it cannot be left.';
+        }
+
+        if ($this->hasPendingLeaveRequest()) {
+            return 'Your request to leave is waiting for approval.';
+        }
+
+        return null;
+    }
+
+    /** Whether to show the Leave button at all. */
+    public function canRequestLeave(): bool
+    {
+        return $this->leaveRequestBlockReason() === null;
+    }
+
+    /** Leaving now would need an admin's approval (money has been paid). */
+    public function leaveNeedsApproval(): bool
+    {
+        return ! $this->canExit();
+    }
+
+    /** The company fee kept on a refund, in percent. Defaults to 5. */
+    public static function leaveFeePercent(): float
+    {
+        $stored = app(\App\Services\SettingsService::class)->get('equb.leave_fee_percent');
+        $value = ($stored === null || $stored === '') ? config('equb.leave_fee_percent', 5) : $stored;
+
+        return max(0.0, min(100.0, (float) $value));
+    }
+
+    /**
+     * What leaving would return right now.
+     *
+     * @return array{paid_amount: float, fee_percent: float, fee_amount: float, refund_amount: float}
+     */
+    public function leavePreview(): array
+    {
+        $paid = round($this->total_paid, 2);
+        $percent = static::leaveFeePercent();
+        $fee = round($paid * $percent / 100, 2);
+
+        return [
+            'paid_amount' => $paid,
+            'fee_percent' => $percent,
+            'fee_amount' => $fee,
+            'refund_amount' => round(max(0, $paid - $fee), 2),
+        ];
     }
 
     /** Won, and paid every round owed. Nothing outstanding. */

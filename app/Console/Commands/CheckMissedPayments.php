@@ -32,7 +32,11 @@ class CheckMissedPayments extends Command
     {
         $this->info('Checking for missed payments...');
 
+        // Company seats are funded by the company, and a member waiting on a
+        // leave request is not asked to pay: neither gets an overdue alert.
         $memberships = EqubMembership::where('status', EqubMembershipStatus::Active)
+            ->where('is_company_seat', false)
+            ->whereDoesntHave('leaveRequests', fn ($q) => $q->where('status', \App\Models\EqubLeaveRequest::STATUS_PENDING))
             ->with(['equbGroup', 'member.user'])
             ->get();
 

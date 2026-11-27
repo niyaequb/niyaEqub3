@@ -49,8 +49,21 @@ class EqubMembershipResource extends JsonResource
             // the rule out for itself will eventually disagree with the server
             // — showing a Leave button that then fails is worse than not
             // showing one. See EqubMembership::exitBlockReason().
-            'can_leave' => $this->canExit(),
-            'exit_block_reason' => $this->exitBlockReason(),
+            //
+            // can_leave now means "show the Leave button": a member who has
+            // paid but not won may leave too, by request. leave_needs_approval
+            // says which path it is, and leave_preview what they would get
+            // back (paid less the company fee). See EqubLeaveService.
+            'can_leave' => $this->canRequestLeave(),
+            'can_leave_instantly' => $this->canExit(),
+            'leave_needs_approval' => $this->leaveNeedsApproval(),
+            'leave_preview' => $this->isCompanySeat() ? null : $this->leavePreview(),
+            'leave_request' => ($leave = $this->leaveRequests()->first()) !== null
+                && in_array($leave->status, [\App\Models\EqubLeaveRequest::STATUS_PENDING, \App\Models\EqubLeaveRequest::STATUS_REJECTED], true)
+                ? $leave->toApiArray()
+                : null,
+            'is_company_seat' => $this->isCompanySeat(),
+            'exit_block_reason' => $this->leaveRequestBlockReason(),
             'has_received_payout' => $this->hasReceivedPayout(),
             'total_won_amount' => $this->totalWonAmount(),
             'is_settled' => $this->isSettled(),

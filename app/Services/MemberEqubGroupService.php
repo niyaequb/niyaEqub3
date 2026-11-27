@@ -98,9 +98,13 @@ class MemberEqubGroupService
                     'terms_content' => null,
                     'registration_open_at' => now(),
                     'equb_start_date' => $parent->equb_start_date,
-                    // No setup cap: the head-count is whoever accepts an invite.
-                    // "How many members" is a draw-time question now.
-                    'max_members' => null,
+                    // How many members the group needs, and when joining
+                    // closes. Both optional. When the closing time passes
+                    // with seats still empty, the company fills them (see
+                    // CompanySeatService) so the members who joined get a
+                    // full-size draw without waiting.
+                    'max_members' => ! empty($data['max_members']) ? (int) $data['max_members'] : null,
+                    'members_close_at' => ! empty($data['members_close_at']) ? \Illuminate\Support\Carbon::parse($data['members_close_at']) : null,
                     'status' => EqubGroupStatus::Registration,
                     'draw_type' => \App\Enums\EqubDrawType::Manual,
                     // Winners are drawn at the parent Equb level from the Equb

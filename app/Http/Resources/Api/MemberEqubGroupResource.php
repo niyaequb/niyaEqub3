@@ -37,6 +37,14 @@ class MemberEqubGroupResource extends JsonResource
             'max_members' => $this->max_members,
             'current_members_count' => (int) $this->current_members_count,
 
+            // Member closing time and company seats. When joining closes with
+            // seats still empty, the company fills them so the group goes
+            // into the draw at full size.
+            'members_close_at' => $this->members_close_at?->toIso8601String(),
+            'members_closed' => $this->membersClosed() || $this->company_filled_at !== null,
+            'company_seats' => (int) $this->company_seats,
+            'company_filled_at' => $this->company_filled_at?->toIso8601String(),
+
             // --- My Responsibility People ----------------------------
             // Both counts are already inside current_members_count — a place
             // held for someone else is a member of the circle in every way

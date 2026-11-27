@@ -39,6 +39,12 @@ class StoreMemberEqubGroupRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:500'],
             'allow_member_invites' => ['nullable', 'boolean'],
 
+            // How many members the group needs, and when joining closes. When
+            // the closing time passes with seats still empty, the company
+            // fills them so the group can go into the draw at full size.
+            'max_members' => ['nullable', 'integer', 'min:1', 'max:100', 'required_with:members_close_at'],
+            'members_close_at' => ['nullable', 'date', 'after:now'],
+
             'invite_member_ids' => ['nullable', 'array', 'max:100'],
             'invite_member_ids.*' => ['integer', 'exists:members,id'],
             'invite_phones' => ['nullable', 'array', 'max:100'],
@@ -63,6 +69,8 @@ class StoreMemberEqubGroupRequest extends FormRequest
         return [
             'parent_equb_group_id.required' => 'Choose which Equb this group is joining.',
             'name.required' => 'Give your group a name.',
+            'max_members.required_with' => 'Say how many members the group needs when you set a closing time.',
+            'members_close_at.after' => 'The member closing time must be in the future.',
             'responsibility_people.*.name.required' => 'Every person you are responsible for needs a name.',
         ];
     }

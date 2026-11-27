@@ -105,6 +105,17 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(function () {
     Route::get('/print-jobs/{job}/content', [ReportPrintController::class, 'jobContent'])
         ->name('admin.print-jobs.content');
 
+    // Live Draw: a full-screen wheel for running a round on a live stream.
+    // Outside the Filament layout on purpose, so nothing but the wheel is on
+    // screen. Every action re-checks the draw permission in the controller.
+    Route::get('/live-draw', [\App\Http\Controllers\Admin\LiveDrawController::class, 'show'])
+        ->name('admin.live-draw');
+    Route::get('/live-draw/pool', [\App\Http\Controllers\Admin\LiveDrawController::class, 'pool'])
+        ->name('admin.live-draw.pool');
+    Route::post('/live-draw/spin', [\App\Http\Controllers\Admin\LiveDrawController::class, 'spin'])
+        ->middleware('throttle:10,1')
+        ->name('admin.live-draw.spin');
+
     // Members PDF export, queued from the Members table Export modal.
     // Signed + short-lived; the export details sit in the admin's own session.
     Route::get('/members/export/pdf/{token}', [\App\Http\Controllers\MemberExportController::class, 'pdf'])

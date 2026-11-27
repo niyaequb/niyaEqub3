@@ -54,6 +54,9 @@ class EqubGroup extends Model
         'approved_at',
         'approved_by_admin_id',
         'rejection_reason',
+        'members_close_at',
+        'company_filled_at',
+        'company_seats',
     ];
 
     protected $attributes = [
@@ -90,6 +93,9 @@ class EqubGroup extends Model
             'allow_member_invites' => 'boolean',
             'has_won_round' => 'boolean',
             'won_round_at' => 'datetime',
+            'members_close_at' => 'datetime',
+            'company_filled_at' => 'datetime',
+            'company_seats' => 'integer',
         ];
     }
 
@@ -321,6 +327,39 @@ class EqubGroup extends Model
     public function roundTotal(): float
     {
         return $this->contributionPerPerson() * max(0, (int) $this->current_members_count);
+    }
+
+    // -----------------------------------------------------------------
+    // Member closing time and company seats
+    // -----------------------------------------------------------------
+
+    /** Member joining has closed: the closing time has passed. */
+    public function membersClosed(): bool
+    {
+        return $this->members_close_at !== null && $this->members_close_at->isPast();
+    }
+
+    /** The company has already filled the empty seats. */
+    public function isCompanyFilled(): bool
+    {
+        return $this->company_filled_at !== null;
+    }
+
+    /**
+     * How many seats the company would take if the closing time passed now.
+     * Zero when no target member count was set.
+     */
+    public function seatsToFill(): int
+    {
+        if (! $this->max_members) {
+            return 0;
+        }
+
+        $taken = $this->memberships()
+            ->where('status', EqubMembershipStatus::Active)
+            ->count();
+
+        return max(0, (int) $this->max_members - $taken);
     }
 
     /** Group Equbs on this parent that have not won a round yet. */

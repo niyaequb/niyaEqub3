@@ -12,6 +12,7 @@ use App\Enums\WinnerSelectionMode;
 use App\Models\EqubGroup;
 use App\Models\EqubPackage;
 use App\Models\Member;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
@@ -197,6 +198,39 @@ class MemberEqubGroupForm
                         ->helperText(__('filament.member_equb_group.responsibility_limit', [
                             'limit' => config('services.equb.max_responsibility_people', 10),
                         ])),
+                ]),
+
+            // How many members the group needs and when joining closes.
+            // When the closing time passes with seats still empty, the
+            // company fills them (equb:fill-company-seats), so the members
+            // who joined go into the draw at full size without waiting.
+            Section::make(__('filament.company_seats.section'))
+                ->description(__('filament.company_seats.section_helper'))
+                ->icon('heroicon-o-user-group')
+                ->columnSpanFull()
+                ->columns(2)
+                ->schema([
+                    TextInput::make('max_members')
+                        ->label(__('filament.company_seats.max_members'))
+                        ->numeric()
+                        ->minValue(1)
+                        ->maxValue(100)
+                        ->live(onBlur: true)
+                        ->required(fn (Get $get): bool => filled($get('members_close_at')))
+                        ->helperText(__('filament.company_seats.max_members_helper')),
+
+                    DateTimePicker::make('members_close_at')
+                        ->label(__('filament.company_seats.members_close_at'))
+                        ->seconds(false)
+                        ->native(false)
+                        ->minDate(fn ($record) => $record ? null : now())
+                        ->disabled(fn ($record): bool => (bool) $record?->company_filled_at)
+                        ->helperText(fn ($record): string => $record?->company_filled_at
+                            ? __('filament.company_seats.already_filled', [
+                                'count' => (int) $record->company_seats,
+                                'date' => $record->company_filled_at->format('d M Y H:i'),
+                            ])
+                            : __('filament.company_seats.members_close_at_helper')),
                 ]),
 
             // Money, derived. Never an input.

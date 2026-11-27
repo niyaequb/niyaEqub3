@@ -45,9 +45,32 @@ class MemberEqubGroupsTable
                     ->color('info')
                     ->toggleable()
                     ->counts([
-                        'memberships as responsibility_seats_count' => fn ($q) => $q->whereNull('member_id'),
+                        'memberships as responsibility_seats_count' => fn ($q) => $q->whereNull('member_id')->where('is_company_seat', false),
                     ])
                     ->formatStateUsing(fn ($state): string => ((int) $state) > 0 ? (string) $state : '—'),
+
+                // Target size, and how much of it the company is funding.
+                TextColumn::make('max_members')
+                    ->label(__('filament.company_seats.seats_column'))
+                    ->badge()
+                    ->color(fn (EqubGroup $record): string => (int) $record->company_seats > 0 ? 'warning' : 'gray')
+                    ->formatStateUsing(fn ($state, EqubGroup $record): string => $state
+                        ? ((int) $record->current_members_count - (int) $record->company_seats)
+                            .' + '.(int) $record->company_seats.' '.__('filament.company_seats.company_short')
+                            .' / '.(int) $state
+                        : '—')
+                    ->placeholder('—')
+                    ->toggleable(),
+
+                TextColumn::make('members_close_at')
+                    ->label(__('filament.company_seats.members_close_at'))
+                    ->dateTime('d M Y H:i')
+                    ->description(fn (EqubGroup $record): ?string => $record->company_filled_at
+                        ? __('filament.company_seats.filled_short')
+                        : ($record->members_close_at?->isPast() ? __('filament.company_seats.closing_due') : null))
+                    ->placeholder('—')
+                    ->sortable()
+                    ->toggleable(),
                 TextColumn::make('has_won_round')
                     ->label(__('filament.member_equb_group.winning_status'))
                     ->badge()
@@ -193,6 +216,26 @@ class MemberEqubGroupsTable
                                 ->success()
                                 ->send();
                         }),
+                    Action::make('fillCompanySeats')
+                        ->label(__('filament.company_seats.fill_now'))
+                        ->icon('heroicon-o-building-office-2')
+                        ->color('warning')
+                        ->visible(fn (EqubGroup $record): bool => (bool) $record->max_members
+                            && ! $record->company_filled_at
+                            && $record->seatsToFill() > 0)
+                        ->requiresConfirmation()
+                        ->modalDescription(fn (EqubGroup $record): string => __('filament.company_seats.fill_now_confirm', [
+                            'count' => $record->seatsToFill(),
+                        ]))
+                        ->action(function (EqubGroup $record): void {
+                            $added = app(\App\Services\Equb\CompanySeatService::class)->fill($record);
+
+                            Notification::make()
+                                ->title(__('filament.company_seats.filled_notice', ['count' => $added]))
+                                ->success()
+                                ->send();
+                        }),
+
                     DeleteAction::make(),
                 ])->iconButton(),
             ])

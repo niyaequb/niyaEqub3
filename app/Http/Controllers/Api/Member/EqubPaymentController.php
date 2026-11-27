@@ -255,6 +255,15 @@ class EqubPaymentController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Membership not found or access denied.'], 404);
         }
 
+        // A member waiting on a leave request is on their way out with a
+        // refund; taking more money from them now would only grow it.
+        if ($membership->hasPendingLeaveRequest()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Your request to leave this Equb is waiting for approval, so no payment is needed.',
+            ], 422);
+        }
+
         $method = $request->input('payment_method');
         $amount = (float) $request->input('amount');
         $paymentDate = $request->input('payment_date');
@@ -718,6 +727,13 @@ class EqubPaymentController extends Controller
                 'status' => 'error',
                 'message' => 'Some of those contributions are not yours to pay.',
             ], 403);
+        }
+
+        if ($memberships->contains(fn (EqubMembership $m): bool => $m->hasPendingLeaveRequest())) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'A request to leave this Equb is waiting for approval, so no payment is needed.',
+            ], 422);
         }
 
         // Each place is charged its own contribution, read from the membership
