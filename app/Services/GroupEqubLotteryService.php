@@ -292,9 +292,13 @@ class GroupEqubLotteryService
         array $manualGroupIds = [],
         ?int $executedByUserId = null,
     ): array {
-        if ($parent->isMemberCreated()) {
+        if ($parent->isMemberCreated() || $parent->isCircle()) {
             return ['success' => false, 'message' => 'Pick a platform Equb group, not a Group Equb.'];
         }
+
+        // Groups set to close at the first draw close now, with the company
+        // filling their empty seats, so they go into this draw at full size.
+        app(\App\Services\Equb\CircleService::class)->closeForDraw($parent);
 
         $screened = $this->screen($parent);
         $eligibleRows = $screened->filter(fn (array $row): bool => $row['eligible'])->values();

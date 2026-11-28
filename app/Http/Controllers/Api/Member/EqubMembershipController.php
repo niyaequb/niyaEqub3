@@ -102,6 +102,65 @@ class EqubMembershipController extends Controller
     }
 
     /**
+     * The members of this place's group, without names.
+     *
+     * For privacy every seat is shown only as "Member 1", "Member 2"… with the
+     * caller's own seat(s) marked. A Group Equb lists every seat it was set up
+     * for (its "Members needed"), joined or not, so nobody can tell how many
+     * people have actually joined; company seats look like any other.
+     *
+     * @response {"status":"success","data":{"group_name":"Abebe's circle","total":3,"members":[{"position":1,"is_you":false,"is_yours":false},{"position":2,"is_you":true,"is_yours":true},{"position":3,"is_you":false,"is_yours":false}]}}
+     */
+    public function roster(Request $request, EqubMembership $equbMembership): JsonResponse
+    {
+        $member = $request->user()?->member;
+        if (! $member) {
+            return response()->json(['status' => 'error', 'message' => 'Member profile not found.'], 404);
+        }
+
+        if (! $equbMembership->isPayableBy($member->id)) {
+            return response()->json(['status' => 'error', 'message' => 'Forbidden.'], 403);
+        }
+
+        $group = $equbMembership->equbGroup;
+        if (! $group) {
+            return response()->json(['status' => 'error', 'message' => 'Equb group not found.'], 404);
+        }
+
+        // Seat order is join order, so a member's number never changes.
+        $seats = EqubMembership::query()
+            ->where('equb_group_id', $group->id)
+            ->whereIn('status', [\App\Enums\EqubMembershipStatus::Active, \App\Enums\EqubMembershipStatus::Completed])
+            ->orderBy('join_date')
+            ->orderBy('id')
+            ->get(['id', 'member_id', 'sponsor_member_id']);
+
+        $total = $group->isMemberCreated()
+            ? max((int) ($group->max_members ?? 0), $seats->count())
+            : $seats->count();
+
+        $members = [];
+        for ($i = 0; $i < $total; $i++) {
+            $seat = $seats[$i] ?? null;
+            $members[] = [
+                'position' => $i + 1,
+                'is_you' => $seat !== null && (int) $seat->member_id === (int) $member->id,
+                // A place the caller pays for under "My Responsibility People".
+                'is_yours' => $seat !== null && $seat->isPayableBy($member->id),
+            ];
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'group_name' => $group->name,
+                'total' => $total,
+                'members' => $members,
+            ],
+        ]);
+    }
+
+    /**
      * Join an Equb group (create membership).
      * After joining, subscribe the device's FCM token to the group draw topic
      * so the member automatically receives draw push notifications.

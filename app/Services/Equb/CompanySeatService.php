@@ -33,7 +33,8 @@ class CompanySeatService
     public function dueGroups(): Collection
     {
         return EqubGroup::query()
-            ->whereNotNull('owner_member_id')
+            // Member-created Group Equbs and the groups the system makes.
+            ->where(fn ($q) => $q->whereNotNull('owner_member_id')->orWhere('is_circle', true))
             ->whereNotNull('max_members')
             ->whereNotNull('members_close_at')
             ->where('members_close_at', '<=', now())

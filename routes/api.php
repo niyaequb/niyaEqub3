@@ -60,14 +60,19 @@ Route::get('diagnostics/auth', [DiagnosticsController::class, 'auth'])
     ->middleware('throttle:10,1');
 
 // Public authentication routes
+//
+// Throttled per network address. Generous on purpose: many members share one
+// mobile-carrier address. The real limits are per phone number, inside
+// OtpService (one code every 30 s, 5 per 15 min, 5 wrong guesses per code,
+// verification locked for 15 min after 10 wrong guesses).
 Route::prefix('auth')->group(function () {
-    Route::post('send-otp', [AuthController::class, 'sendOtp']);
-    Route::post('check-user', [AuthController::class, 'checkUser']);
-    Route::post('verify-otp', [AuthController::class, 'verifyOtp']);
-    Route::post('register', [AuthController::class, 'register']);
-    Route::post('login', [AuthController::class, 'login']);
-    Route::post('reset-password', [AuthController::class, 'resetPassword']);
-    Route::post('delete-account-by-phone', [AuthController::class, 'deleteAccountByPhone']);
+    Route::post('send-otp', [AuthController::class, 'sendOtp'])->middleware('throttle:30,1');
+    Route::post('check-user', [AuthController::class, 'checkUser'])->middleware('throttle:60,1');
+    Route::post('verify-otp', [AuthController::class, 'verifyOtp'])->middleware('throttle:60,1');
+    Route::post('register', [AuthController::class, 'register'])->middleware('throttle:30,1');
+    Route::post('login', [AuthController::class, 'login'])->middleware('throttle:60,1');
+    Route::post('reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:20,1');
+    Route::post('delete-account-by-phone', [AuthController::class, 'deleteAccountByPhone'])->middleware('throttle:10,1');
     Route::post('refresh', [AuthController::class, 'refresh']);
 
 });
@@ -197,6 +202,7 @@ Route::middleware(['jwt.auth', 'active.user'])->group(function () {
         Route::post('equb-memberships', [MemberEqubMembershipController::class, 'store']);
         Route::get('equb-memberships/{equbMembership}', [MemberEqubMembershipController::class, 'show']);
         Route::post('equb-memberships/{equbMembership}/leave', [MemberEqubMembershipController::class, 'leave']);
+        Route::get('equb-memberships/{equbMembership}/roster', [MemberEqubMembershipController::class, 'roster']);
         Route::get('equb-payments', [MemberEqubPaymentController::class, 'index']);
         Route::post('equb-payments', [MemberEqubPaymentController::class, 'store']);
         // Settles several contributions in one charge — a member's own place

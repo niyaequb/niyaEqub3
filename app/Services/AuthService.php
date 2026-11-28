@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\RegisteredVia;
 use App\Models\Agent;
 use App\Models\User;
+use App\Services\Auth\OtpService;
 use Exception;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -30,27 +31,35 @@ class AuthService
     /**
      * Send OTP for phone verification.
      */
-    public function sendOtp(string $phone): array
+    public function sendOtp(string $phone, ?string $ip = null): array
     {
-        return $this->smsService->sendOtp($phone, '');
+        // Our own codes, sent through whichever SMS provider is up, with
+        // retries and abuse limits. See OtpService.
+        return app(OtpService::class)->send($phone, $ip);
     }
 
     /**
      * Verify OTP code.
      */
-    public function verifyOtp($to, $verificationId, $code): array
+    public function verifyOtp($to, $verificationId, $code, ?string $ip = null): array
     {
-        $provider = $this->smsService->getActiveProvider();
+        return app(OtpService::class)->verify((string) $to, $verificationId, (string) $code, $ip);
+    }
 
-        if ($provider === 'AFRO') {
-            return $this->smsService->verifyAfroOtp($to, $verificationId, $code);
-        } elseif ($provider === 'GEEZ') {
-            return $this->smsService->verifyGeezOtp($to, $code);
-        }
-
+    /**
+     * The answer for a request that needs a verified phone but has none.
+     *
+     * register, reset-password and delete-account-by-phone used to trust the
+     * phone number they were given. Anyone could reset anyone's password, or
+     * delete anyone's account, knowing only the number. They now need the
+     * proof a correct code leaves behind (OtpService::hasProof).
+     */
+    private function unverifiedPhone(): array
+    {
         return [
             'status' => 'error',
-            'message' => 'No active SMS provider configured for verification.',
+            'message' => 'Please verify your phone number with the code we send you first.',
+            'code' => 'phone_not_verified',
         ];
     }
 
@@ -59,6 +68,12 @@ class AuthService
      */
     public function register(array $data): array
     {
+        $otp = app(OtpService::class);
+
+        if (! $otp->hasProof((string) ($data['phone'] ?? ''), $data['verification_token'] ?? null)) {
+            return $this->unverifiedPhone();
+        }
+
         try {
             $user = DB::transaction(function () use ($data) {
                 $type = $data['type'] ?? 'member';
@@ -86,6 +101,8 @@ class AuthService
             // conclude the app is broken. Both apps already treat a null token
             // as "go to the login screen", which is exactly where a member
             // should be told that signing in is temporarily unavailable.
+            $otp->consumeProof((string) $data['phone'], $data['verification_token'] ?? null);
+
             try {
                 $token = $this->issueToken($user);
             } catch (ServiceUnavailableHttpException) {
@@ -207,8 +224,12 @@ class AuthService
     }
 
     // delete account by phone
-    public function deleteAccountByPhone(string $phone): array
+    public function deleteAccountByPhone(string $phone, ?string $verificationToken = null): array
     {
+        if (! app(OtpService::class)->consumeProof($phone, $verificationToken)) {
+            return $this->unverifiedPhone();
+        }
+
         $user = User::where('phone', $phone)->first();
 
         if (! $user) {
@@ -372,7 +393,7 @@ class AuthService
     /**
      * Reset password using OTP.
      */
-    public function resetPassword(string $phone, string $newPassword): array
+    public function resetPassword(string $phone, string $newPassword, ?string $verificationToken = null): array
     {
         $user = User::where('phone', $phone)->first();
 
@@ -381,6 +402,12 @@ class AuthService
                 'status' => 'error',
                 'message' => 'User not found.',
             ];
+        }
+
+        // The code check is the only thing standing between a phone number
+        // and someone else's account. Used once.
+        if (! app(OtpService::class)->consumeProof($phone, $verificationToken)) {
+            return $this->unverifiedPhone();
         }
 
         $user->update([

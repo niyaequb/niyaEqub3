@@ -22,7 +22,7 @@ class EqubGroupsTable
     {
         $table
             // Member-created groups have their own resource (MemberEqubGroupResource).
-            ->modifyQueryUsing(fn ($query) => $query->whereNull('owner_member_id'))
+            ->modifyQueryUsing(fn ($query) => $query->whereNull('owner_member_id')->where('is_circle', false))
             ->columns([
                 TextColumn::make('id')->label(__('filament.user.id'))->sortable(),
                 TextColumn::make('name')->label(__('filament.equb_group.name'))->searchable()->sortable(),

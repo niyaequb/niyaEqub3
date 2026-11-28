@@ -45,7 +45,7 @@ class AwashTest extends Command
         $this->line('   Source IP:    '.($g->setting('SOURCE_IP') ?: '(kernel default)'));
         $this->line('   Merchant:     '.$g->setting('MERCHANT_CODE').' / till '.$g->setting('TILL_NUMBER'));
         $this->line('   Callback URL: '.$g->callbackUrl());
-        $this->line('   Shown in apps: '.($gateways->isListed('awash') ? 'yes' : 'no (AWASH_SHOW_IN_APPS=false)'));
+        $this->line('   Shown in apps: '.($gateways->isListed('awash') ? 'yes' : 'no (AWASH_SHOW_IN_APPS=off)'));
 
         $auth = $g->authorization();
         $this->info('2. Signature: requestId '.$auth['requestId'].' -> '.substr($auth['requestSignature'], 0, 16).'...');
@@ -53,7 +53,11 @@ class AwashTest extends Command
         $host = (string) parse_url((string) $g->setting('BASE_URL'), PHP_URL_HOST);
         $ip = $g->setting('RESOLVE_IP') ?: gethostbyname($host);
         $port = (int) (parse_url((string) $g->setting('BASE_URL'), PHP_URL_PORT) ?: 443);
-        $socket = @fsockopen($ip, $port, $errno, $errstr, 5);
+        // Leave from the tunnel address, as the gateway itself does; from the
+        // public address the packet would bypass the VPN and time out.
+        $source = (string) $g->setting('SOURCE_IP');
+        $context = stream_context_create($source !== '' ? ['socket' => ['bindto' => $source.':0']] : []);
+        $socket = @stream_socket_client("tcp://{$ip}:{$port}", $errno, $errstr, 5, STREAM_CLIENT_CONNECT, $context);
         if ($socket) {
             fclose($socket);
             $this->info("3. Network: {$ip}:{$port} reachable");

@@ -46,17 +46,24 @@ class AuthController extends Controller
      */
     public function sendOtp(SendOtpRequest $request): JsonResponse
     {
-        $result = $this->authService->sendOtp($request->phone);
+        $result = $this->authService->sendOtp($request->phone, $request->ip());
 
         if ($result['status'] === 'success') {
             return response()->json([
                 'status' => $result['status'],
                 'message' => $result['message'] ?? 'OTP sent successfully',
                 'verificationId' => $result['verificationId'] ?? null,
+                // Seconds before "resend" may be tapped again, and whether the
+                // SMS went out ('sent') or is still being retried ('retrying').
+                'retry_after' => $result['retry_after'] ?? null,
+                'delivery' => $result['delivery'] ?? null,
             ], 200);
         }
 
-        return response()->json($result, 400);
+        $status = $result['http'] ?? 400;
+        unset($result['http']);
+
+        return response()->json($result, $status);
     }
 
     public function checkUser(CheckUserRequest $request): JsonResponse
@@ -72,9 +79,12 @@ class AuthController extends Controller
      */
     public function verifyOtp(VerifyOtpRequest $request): JsonResponse
     {
-        $result = $this->authService->verifyOtp($request->phone, $request->verificationId, $request->code);
+        $result = $this->authService->verifyOtp($request->phone, $request->verificationId, $request->code, $request->ip());
 
-        return response()->json($result, $result['status'] === 'success' ? 200 : 400);
+        $status = $result['status'] === 'success' ? 200 : ($result['http'] ?? 400);
+        unset($result['http']);
+
+        return response()->json($result, $status);
     }
 
     /**
@@ -82,7 +92,10 @@ class AuthController extends Controller
      */
     public function register(RegisterRequest $request): JsonResponse
     {
-        $result = $this->authService->register($request->validated());
+        $result = $this->authService->register(array_merge(
+            $request->validated(),
+            ['verification_token' => $request->input('verification_token')]
+        ));
 
         return response()->json($result, $result['status'] === 'success' ? 201 : 400);
     }
@@ -114,7 +127,8 @@ class AuthController extends Controller
     {
         $result = $this->authService->resetPassword(
             $request->phone,
-            $request->password
+            $request->password,
+            $request->input('verification_token')
         );
 
         return response()->json($result, $result['status'] === 'success' ? 200 : 400);
@@ -163,7 +177,7 @@ class AuthController extends Controller
     public function deleteAccountByPhone(DeleteAccountByPhone $request): JsonResponse
     {
         $phone = $request->input('phone');
-        $result = $this->authService->deleteAccountByPhone($phone);
+        $result = $this->authService->deleteAccountByPhone($phone, $request->input('verification_token'));
 
         return response()->json($result, $result['status'] === 'success' ? 200 : 400);
     }

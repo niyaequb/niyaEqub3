@@ -64,6 +64,7 @@ class EqubGroupResource extends Resource
     public static function getRelations(): array
     {
         return [
+            \App\Filament\Resources\EqubGroups\RelationManagers\CirclesRelationManager::class,
             MembershipsRelationManager::class,
             CohortsRelationManager::class,
             DrawsRelationManager::class,

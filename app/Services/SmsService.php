@@ -35,6 +35,12 @@ class SmsService
     protected $geezShortCodeId;
     protected $otpTtlMinutes;
     protected $smsMode;
+
+    /** HTTP timeout in seconds for provider calls. Short for OTPs; see sendOtpMessage(). */
+    protected int $httpTimeout = 30;
+
+    /** Set by usingProvider(): an explicit provider choice is never swapped for the other one. */
+    protected bool $pinned = false;
     protected $length; // OTP length
     protected $afroBaseUrl;
 
@@ -210,6 +216,29 @@ class SmsService
      * Send SMS to a single recipient
      */
     public function sendSms(string $to, string $message, ?string $templateId = null, $sendable = null): array
+    {
+        $result = $this->sendSmsOnce($to, $message, $templateId, $sendable);
+
+        // One provider down (GeezSMS answering "Ethio Telecom service is
+        // temporarily unavailable", say): try the other one once before
+        // giving up. Not when a provider was chosen on purpose (usingProvider).
+        if (($result['status'] ?? '') !== 'success' && ! $this->pinned) {
+            $other = $this->otherProvider();
+
+            if ($other !== null) {
+                $fallback = $this->usingProvider($other)->sendSmsOnce($to, $message, $templateId, $sendable);
+
+                if (($fallback['status'] ?? '') === 'success') {
+                    return $fallback;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /** One attempt on the active provider, as sendSms() always did. */
+    protected function sendSmsOnce(string $to, string $message, ?string $templateId = null, $sendable = null): array
     {
         if (!$this->token && !$this->geezToken) {
             $result = [
@@ -439,7 +468,8 @@ class SmsService
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $this->token,
             ])
-                ->timeout(60)
+                ->connectTimeout(min(10, $this->httpTimeout))
+                ->timeout($this->httpTimeout)
                 ->post($this->apiUrl, [
                     'from' => $this->identifierId,
                     'sender' => $this->senderName,
@@ -488,7 +518,8 @@ class SmsService
         }
 
         try {
-            $response = Http::timeout(60)
+            $response = Http::connectTimeout(min(10, $this->httpTimeout))
+                ->timeout($this->httpTimeout)
                 ->asForm()
                 ->post($this->geezApiUrl, [
                     'token' => $this->geezToken,
@@ -583,8 +614,94 @@ class SmsService
 
         $copy = clone $this;
         $copy->smsMode = $mode;
+        $copy->pinned = true;
 
         return $copy;
+    }
+
+    // ------------------------------------------------------------------
+    // Provider health, for failover
+    // ------------------------------------------------------------------
+
+    /** Whether a provider has the settings it needs to send. */
+    public function providerConfigured(string $provider): bool
+    {
+        return match (strtoupper($provider)) {
+            'AFRO' => ! empty($this->token) && ! empty($this->apiUrl),
+            'GEEZ' => ! empty($this->geezToken) && ! empty($this->geezApiUrl),
+            default => false,
+        };
+    }
+
+    /**
+     * Providers that can send, the one in the settings first.
+     *
+     * @return array<int, string>
+     */
+    public function configuredProviders(): array
+    {
+        $active = $this->getActiveProvider();
+        $all = array_values(self::PROVIDERS);
+        usort($all, fn ($a, $b) => ($b === $active) <=> ($a === $active));
+
+        return array_values(array_filter($all, fn (string $p): bool => $this->providerConfigured($p)));
+    }
+
+    /** The configured provider that is not the active one, if any. */
+    public function otherProvider(): ?string
+    {
+        $active = $this->getActiveProvider();
+
+        foreach ($this->configuredProviders() as $provider) {
+            if ($provider !== $active) {
+                return $provider;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Send one OTP message through a named provider, with a short timeout so
+     * a provider that hangs costs the member seconds, not a minute.
+     *
+     * The message is logged with the code hidden: sms_logs is readable from
+     * the admin panel and must never hold a working code.
+     *
+     * @return array{ok: bool, provider: string, message: string}
+     */
+    public function sendOtpMessage(string $provider, string $to, string $message, int $timeout = 8): array
+    {
+        $provider = strtoupper($provider);
+        $copy = clone $this;
+        $copy->httpTimeout = max(3, $timeout);
+
+        $response = match ($provider) {
+            'AFRO' => $copy->afroSendSingleSms($to, $message),
+            'GEEZ' => $copy->geezSendSingleSms($to, $message),
+            default => ['status' => 'error', 'message' => 'Unknown SMS provider.'],
+        };
+
+        $ok = $provider === 'GEEZ'
+            ? (isset($response['error']) && $response['error'] == false)
+            : $this->isSuccess($response);
+
+        $error = $response['message'] ?? $response['msg'] ?? null;
+        if (! $ok && isset($response['body']) && is_string($response['body'])) {
+            $decoded = json_decode($response['body'], true);
+            $error = $decoded['msg'] ?? $decoded['message'] ?? $error;
+        }
+
+        $this->logSms(
+            $to,
+            'OTP code (hidden)',
+            $ok ? 'success' : 'error',
+            ['status' => $ok ? 'success' : 'error', 'message' => $ok ? 'OTP sent' : ($error ?? 'Failed'), 'data' => $ok ? $response : null],
+            null,
+            strtolower($provider)
+        );
+
+        return ['ok' => $ok, 'provider' => $provider, 'message' => $ok ? 'sent' : (string) ($error ?? 'Failed to send')];
     }
 
     /**

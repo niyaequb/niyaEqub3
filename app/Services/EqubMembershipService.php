@@ -56,6 +56,12 @@ class EqubMembershipService
         //     return ['success' => false, 'message' => 'Group is full.'];
         // }
 
+        // An Equb set up with "Members manage" places each member into its
+        // open group (Raha Daily 1, Raha Daily 2…) instead of the Equb itself.
+        if ($group->usesCircles()) {
+            return $this->joinIntoCircle($memberId, $group);
+        }
+
         // A Group Equb with a member closing time stops taking people once it
         // passes; the company fills any seats still empty at that point.
         if ($blocked = $this->groupJoinBlockReason($group)) {
@@ -115,6 +121,44 @@ class EqubMembershipService
             });
 
             return ['success' => true, 'membership' => $membership];
+        } catch (\Throwable $e) {
+            return ['success' => false, 'message' => 'Failed to join Equb: '.$e->getMessage()];
+        }
+    }
+
+    /**
+     * Join a platform Equb that places its members into groups: find (or
+     * start) the open group and join that. A member already in any group of
+     * this Equb cannot join it again.
+     *
+     * @return array{success: bool, membership?: EqubMembership, message?: string}
+     */
+    protected function joinIntoCircle(int $memberId, EqubGroup $equb): array
+    {
+        $familyIds = $equb->circles()->pluck('id')->push($equb->id);
+
+        $already = EqubMembership::whereIn('equb_group_id', $familyIds)
+            ->where('member_id', $memberId)
+            ->whereIn('status', [EqubMembershipStatus::Active, EqubMembershipStatus::Completed])
+            ->exists();
+
+        if ($already) {
+            return ['success' => false, 'message' => 'Member is already in this Equb group.'];
+        }
+
+        $circles = app(\App\Services\Equb\CircleService::class);
+
+        try {
+            return DB::transaction(function () use ($memberId, $equb, $circles): array {
+                $circle = $circles->circleForJoin($equb);
+                $result = $this->joinEqub($memberId, $circle->id);
+
+                if ($result['success']) {
+                    $circles->afterJoin($circle->fresh());
+                }
+
+                return $result;
+            });
         } catch (\Throwable $e) {
             return ['success' => false, 'message' => 'Failed to join Equb: '.$e->getMessage()];
         }
@@ -201,11 +245,11 @@ class EqubMembershipService
      */
     public function groupJoinBlockReason(EqubGroup $group): ?string
     {
-        if (! $group->isMemberCreated()) {
+        if (! $group->isMemberCreated() && ! $group->isCircle()) {
             return null;
         }
 
-        if ($group->membersClosed() || $group->isCompanyFilled()) {
+        if ($group->membersClosed() || $group->isCompanyFilled() || ($group->isCircle() && $group->has_won_round)) {
             return 'Joining has closed for this group.';
         }
 

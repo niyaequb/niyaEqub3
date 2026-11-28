@@ -43,6 +43,7 @@ class DrawBoardService
     {
         return EqubGroup::query()
             ->whereNull('owner_member_id')
+            ->where('is_circle', false)
             ->whereNotIn('status', [EqubGroupStatus::Cancelled->value])
             ->orderBy('name')
             ->get(['id', 'name', 'status'])
@@ -140,7 +141,7 @@ class DrawBoardService
             ->values();
 
         $won = $parent->subGroups()
-            ->whereNotNull('owner_member_id')
+            ->where(fn ($q) => $q->whereNotNull('owner_member_id')->orWhere('is_circle', true))
             ->where('has_won_round', true)
             ->orderByDesc('won_round_at')
             ->get(['id', 'name', 'won_round_at', 'current_members_count', 'company_seats'])

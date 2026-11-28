@@ -72,6 +72,13 @@ Schedule::command('payments:match-statements')
 // Group Equbs whose member closing time has passed get their empty seats
 // filled by the company, so the members who joined are not left waiting for
 // a full group. One indexed query on a quiet minute.
+// Verification codes whose SMS failed are re-sent every minute, through the
+// other provider when one is down, while the code is still valid.
+Schedule::command('otp:retry-deliveries')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();
+
 Schedule::command('equb:fill-company-seats')
     ->everyMinute()
     ->withoutOverlapping()

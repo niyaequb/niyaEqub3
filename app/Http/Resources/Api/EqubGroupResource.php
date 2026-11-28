@@ -27,6 +27,9 @@ class EqubGroupResource extends JsonResource
             'equb_start_date' => $this->equb_start_date?->toIso8601String(),
             'equb_end_date' => $this->equb_end_date?->toIso8601String(),
             'max_members' => $this->max_members,
+            // Members are placed into groups of this size ("Members manage").
+            'circle_size' => $this->circle_size,
+            'is_circle' => (bool) $this->is_circle,
             'status' => $this->status?->value,
             'duration' => $this->duration_value . ' ' . $this->duration_unit?->value,
             'is_locked' => $this->is_locked,

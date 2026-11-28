@@ -256,6 +256,7 @@ class MemberEqubGroupForm
     {
         return EqubGroup::query()
             ->whereNull('owner_member_id')
+            ->where('is_circle', false)
             ->whereNotIn('status', [
                 EqubGroupStatus::Completed->value,
                 EqubGroupStatus::Cancelled->value,

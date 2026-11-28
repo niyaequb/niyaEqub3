@@ -70,7 +70,7 @@ use Illuminate\Support\Facades\Log;
  *                               certificate check on the real host name
  *     AWASH_SOURCE_IP           optional: send from this local IP (172.27.250.10)
  *     AWASH_CALLBACK_URL        optional: default {APP_URL}/payment/awash/callback
- *     AWASH_SHOW_IN_APPS        false hides it from the apps (awash:test still works)
+ *     AWASH_SHOW_IN_APPS        off hides it (not "false": Laravel reads that as empty) from the apps (awash:test still works)
  *     AWASH_TIMEOUT_SECONDS     HTTP timeout (default 30)
  *     AWASH_INSECURE_SKIP_TLS_VERIFY  UAT only, never in production
  */

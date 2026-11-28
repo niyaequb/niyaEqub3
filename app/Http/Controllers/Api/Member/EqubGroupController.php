@@ -58,6 +58,12 @@ class EqubGroupController extends Controller
             $q->where('member_id', $member?->id);
         });
 
+        // ...including Equbs whose members are placed into groups
+        // (Raha Daily 1, 2…): being in one of its groups is being in the Equb.
+        $query->whereDoesntHave('circles.memberships', function ($q) use ($member) {
+            $q->where('member_id', $member?->id);
+        });
+
         // A package's own plans, shortest cycle first - Daily, Weekly, Monthly -
         // the same order as the cycles on its card in the app. Newest first
         // put Monthly at the top of every package. Any other list (no package
@@ -125,6 +131,28 @@ class EqubGroupController extends Controller
                 ->orderByRaw('member_id is null')
                 ->orderBy('id');
         }]);
+
+        // An Equb that places members into groups keeps their places in those
+        // groups (Raha Daily 1, 2…). They are the caller's places in this Equb
+        // all the same, so the Equb screen gets them here.
+        if (! $equbGroup->isMemberCreated() && ! $equbGroup->isCircle()) {
+            $circleIds = $equbGroup->circles()->pluck('id');
+
+            if ($circleIds->isNotEmpty()) {
+                $inGroups = \App\Models\EqubMembership::query()
+                    ->whereIn('equb_group_id', $circleIds)
+                    ->where(function ($sub) use ($member) {
+                        $sub->where('member_id', $member?->id)
+                            ->orWhere('sponsor_member_id', $member?->id);
+                    })
+                    ->with(['payments', 'winsAsWinner', 'sponsor'])
+                    ->orderByRaw('member_id is null')
+                    ->orderBy('id')
+                    ->get();
+
+                $equbGroup->setRelation('memberships', $equbGroup->memberships->concat($inGroups)->values());
+            }
+        }
 
         // This is the read the Equb screen makes, including the polls it makes
         // right after a member returns from paying in the SuperApp. Any of the

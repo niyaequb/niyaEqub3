@@ -100,7 +100,7 @@ return [
         */
         'npg' => [
             'class' => NpgGateway::class,
-            'name' => 'EthSwitch card (Dashen Bank)',
+            'name' => 'EthSwitch Card',
             'env_prefix' => 'NPG',
             'client' => [
                 'kind' => 'web_checkout',
@@ -169,7 +169,7 @@ return [
         | AWASH_RESOLVE_IP / AWASH_SOURCE_IP for the tunnel). See AwashGateway
         | and Awash/AWASH_INTEGRATION.md.
         |
-        | Hidden from the apps while AWASH_SHOW_IN_APPS=false; awash:test
+        | Hidden from the apps while AWASH_SHOW_IN_APPS=off; awash:test
         | still works.
         */
         'awash' => [

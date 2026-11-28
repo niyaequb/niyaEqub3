@@ -57,6 +57,12 @@ class EqubGroup extends Model
         'members_close_at',
         'company_filled_at',
         'company_seats',
+        'circle_size',
+        'circle_close_rule',
+        'circle_close_months',
+        'is_circle',
+        'circle_number',
+        'close_on_first_draw',
     ];
 
     protected $attributes = [
@@ -96,6 +102,11 @@ class EqubGroup extends Model
             'members_close_at' => 'datetime',
             'company_filled_at' => 'datetime',
             'company_seats' => 'integer',
+            'circle_size' => 'integer',
+            'circle_close_months' => 'integer',
+            'is_circle' => 'boolean',
+            'circle_number' => 'integer',
+            'close_on_first_draw' => 'boolean',
         ];
     }
 
@@ -362,11 +373,109 @@ class EqubGroup extends Model
         return max(0, (int) $this->max_members - $taken);
     }
 
+    // -----------------------------------------------------------------
+    // Member limit on a platform Equb
+    // -----------------------------------------------------------------
+
+    /**
+     * People in this platform Equb: its own seats plus the seats of every
+     * Group Equb under it. Company seats are not counted.
+     */
+    public function equbMemberCount(): int
+    {
+        $ids = $this->subGroups()->pluck('id')->push($this->id);
+
+        return \App\Models\EqubMembership::query()
+            ->whereIn('equb_group_id', $ids)
+            ->where('status', EqubMembershipStatus::Active)
+            ->where('is_company_seat', false)
+            ->count();
+    }
+
+    /** Places left before the member limit, or null when there is no limit. */
+    public function equbSeatsLeft(): ?int
+    {
+        if (! $this->max_members) {
+            return null;
+        }
+
+        return max(0, (int) $this->max_members - $this->equbMemberCount());
+    }
+
+    // -----------------------------------------------------------------
+    // Member groups ("circles") inside a platform Equb
+    //
+    // "Members manage" on the View Equb Group page sets how many members a
+    // group holds and when joining it closes. Members who join the Equb are
+    // placed in its open group (Raha Daily 1). When that group fills or
+    // closes, the next member starts Raha Daily 2 with whatever size is set
+    // then. A group that closes with empty seats has them filled by the
+    // company, so it goes into the draw at full size. See CircleService.
+    // -----------------------------------------------------------------
+
+    public const CLOSE_WHEN_FULL = 'full';
+
+    public const CLOSE_AFTER_MONTHS = 'months';
+
+    public const CLOSE_AT_FIRST_DRAW = 'first_draw';
+
+    /** A member group the system made inside a platform Equb. */
+    public function isCircle(): bool
+    {
+        return (bool) $this->is_circle;
+    }
+
+    /** This platform Equb places its members into groups. */
+    public function usesCircles(): bool
+    {
+        return ! $this->isMemberCreated() && ! $this->isCircle() && (int) $this->circle_size > 0;
+    }
+
+    public function circles(): HasMany
+    {
+        return $this->hasMany(EqubGroup::class, 'parent_equb_group_id')
+            ->where('is_circle', true)
+            ->orderBy('circle_number');
+    }
+
+    /** Members in this group, company seats not counted. */
+    public function memberSeatCount(): int
+    {
+        return $this->memberships()
+            ->where('status', EqubMembershipStatus::Active)
+            ->where('is_company_seat', false)
+            ->count();
+    }
+
+    /** No one new can join this group any more. */
+    public function circleClosed(): bool
+    {
+        return $this->membersClosed()
+            || $this->isCompanyFilled()
+            || $this->has_won_round
+            || in_array($this->status, [EqubGroupStatus::Cancelled, EqubGroupStatus::Completed], true)
+            || ($this->max_members && $this->seatsToFill() <= 0);
+    }
+
+    /** open | full | closed | won — for the admin list. */
+    public function circleState(): string
+    {
+        if ($this->has_won_round) {
+            return 'won';
+        }
+        if ($this->max_members && $this->seatsToFill() <= 0) {
+            return 'full';
+        }
+
+        return $this->circleClosed() ? 'closed' : 'open';
+    }
+
     /** Group Equbs on this parent that have not won a round yet. */
     public function eligibleSubGroups()
     {
         return $this->subGroups()
-            ->whereNotNull('owner_member_id')
+            // Groups members created, and the groups the system made.
+            ->where(fn ($q) => $q->whereNotNull('owner_member_id')->orWhere('is_circle', true))
             ->where('moderation_status', EqubGroupModerationStatus::Approved)
             ->whereNotIn('status', [EqubGroupStatus::Cancelled, EqubGroupStatus::Completed])
             ->where('has_won_round', false);

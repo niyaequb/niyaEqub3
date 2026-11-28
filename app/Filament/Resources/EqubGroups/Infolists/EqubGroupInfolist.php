@@ -67,7 +67,19 @@ class EqubGroupInfolist
                             ->schema([
                                 TextEntry::make('current_members_count')
                                     ->label(__('filament.equb_group.joined_members'))
+                                    // An Equb with member groups counts everyone in them.
+                                    ->state(fn ($record) => ! $record->isMemberCreated() && ! $record->isCircle()
+                                        ? $record->equbMemberCount()
+                                        : $record->current_members_count)
                                     ->weight(FontWeight::Bold),
+                                TextEntry::make('circle_size')
+                                    ->label(__('filament.circles.members_per_group'))
+                                    ->state(fn ($record) => $record->circle_size
+                                        ? __('filament.circles.size_line', ['size' => $record->circle_size])
+                                        : __('filament.circles.not_set'))
+                                    ->badge()
+                                    ->color(fn ($record) => $record->circle_size ? 'success' : 'gray')
+                                    ->visible(fn ($record) => ! $record->isMemberCreated() && ! $record->isCircle()),
                                 IconEntry::make('is_locked')
                                     ->label(__('filament.equb_group.is_locked'))
                                     ->boolean(),

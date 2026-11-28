@@ -57,6 +57,7 @@ class MyEqubGroupController extends Controller
     {
         $groups = EqubGroup::query()
             ->whereNull('owner_member_id')
+            ->where('is_circle', false)
             ->where('visibility', EqubGroupVisibility::Public)
             ->whereIn('status', [
                 EqubGroupStatus::Registration->value,

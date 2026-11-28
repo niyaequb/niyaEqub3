@@ -68,6 +68,7 @@ class DrawOverview extends BaseWidget
 
         $runningEqubs = EqubGroup::query()
             ->whereNull('owner_member_id')
+            ->where('is_circle', false)
             ->where('status', EqubGroupStatus::Running)
             ->count();
 
