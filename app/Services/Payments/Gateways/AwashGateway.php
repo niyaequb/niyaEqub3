@@ -348,7 +348,21 @@ class AwashGateway implements HandlesCustomerReturn, PaymentGateway
             'expires' => $data['expires'] ?? null,
         ]);
 
-        return $this->waitingPayload($reference, $amount, $phone, $data['instructions'] ?? null);
+        return $this->waitingPayload($reference, $amount, $phone, $data['instructions'] ?? null, $this->parseExpires($data['expires'] ?? null));
+    }
+
+    /** Awash send local time without an offset: 2026-11-28 11:28:17. */
+    protected function parseExpires(mixed $raw): ?Carbon
+    {
+        if (! filled($raw)) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse((string) $raw, (string) $this->setting('TIMEZONE', 'Africa/Addis_Ababa'));
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -396,18 +410,14 @@ class AwashGateway implements HandlesCustomerReturn, PaymentGateway
             return ($order->updated_at ?? $order->created_at)?->copy()->addMinutes(max(2, (int) $this->setting('APPROVAL_MINUTES', '10')));
         }
 
-        try {
-            return Carbon::parse((string) $raw, (string) $this->setting('TIMEZONE', 'Africa/Addis_Ababa'));
-        } catch (\Throwable) {
-            return null;
-        }
+        return $this->parseExpires($raw);
     }
 
     /** @return array<string, mixed> */
     protected function waitingPayload(string $reference, float $amount, string $phone, ?string $instructions, ?Carbon $expires = null): array
     {
         $seconds = $expires && $expires->isFuture()
-            ? (int) max(60, now()->diffInSeconds($expires))
+            ? (int) max(30, abs(now()->diffInSeconds($expires)))
             : max(2, (int) $this->setting('APPROVAL_MINUTES', '10')) * 60;
 
         $message = trim((string) $instructions) !== ''
