@@ -135,7 +135,9 @@ class EqubMembershipController extends Controller
             ->orderBy('id')
             ->get(['id', 'member_id', 'sponsor_member_id']);
 
-        $total = $group->isMemberCreated()
+        // Group Equbs and the member groups of an Equb (Raha Daily 1, 2…) list
+        // every seat they were set up for, joined or not.
+        $total = ($group->isMemberCreated() || $group->isCircle())
             ? max((int) ($group->max_members ?? 0), $seats->count())
             : $seats->count();
 
