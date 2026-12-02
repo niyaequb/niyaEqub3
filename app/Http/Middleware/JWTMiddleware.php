@@ -48,6 +48,12 @@ class JWTMiddleware
                 ], 403);
             }
 
+            // Banned: refused on every request, so a ban takes effect on the
+            // very next tap rather than when the token expires.
+            if ($ban = \App\Models\Ban::activeFor($user)) {
+                return response()->json($ban->toApiError(), 403);
+            }
+
             // Check phone verification for non-staff users
             if (! $user->isStaff() && ! $user->isPhoneVerified()) {
                 return response()->json([

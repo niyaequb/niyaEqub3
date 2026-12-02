@@ -210,6 +210,12 @@ Route::middleware(['jwt.auth', 'active.user'])->group(function () {
         // above the {equbPayment} route so "batch" is never read as an id.
         Route::post('equb-payments/batch', [MemberEqubPaymentController::class, 'storeBatch']);
         Route::get('equb-payments/{equbPayment}', [MemberEqubPaymentController::class, 'show']);
+
+        // Live draw broadcast from the admin Live Draw page. Polled by the app.
+        Route::get('live-draws/active', [\App\Http\Controllers\Api\Member\LiveDrawController::class, 'active']);
+        Route::get('live-draws/{session}', [\App\Http\Controllers\Api\Member\LiveDrawController::class, 'show'])
+            ->whereNumber('session')
+            ->middleware('throttle:240,1');
         Route::get('equb-draws', [MemberEqubDrawController::class, 'index']);
         Route::get('equb-draws/{equbDraw}', [MemberEqubDrawController::class, 'show']);
 

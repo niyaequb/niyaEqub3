@@ -93,6 +93,22 @@ class User extends Authenticatable implements FilamentUser, JWTSubject
         return $this->hasOne(Member::class);
     }
 
+    public function bans(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Ban::class);
+    }
+
+    /** The ban in force on this account or its phone number, if any. */
+    public function activeBan(): ?Ban
+    {
+        return Ban::activeFor($this);
+    }
+
+    public function isBanned(): bool
+    {
+        return $this->activeBan() !== null;
+    }
+
     public function agentProfile(): HasOne
     {
         return $this->hasOne(Agent::class);
@@ -176,7 +192,7 @@ class User extends Authenticatable implements FilamentUser, JWTSubject
      */
     public function canAccessPanel(Panel $panel): bool
     {
-        return ($this->isAdmin() || $this->isStaff()) && $this->is_active;
+        return ($this->isAdmin() || $this->isStaff()) && $this->is_active && ! $this->isBanned();
     }
 
     /**

@@ -89,8 +89,25 @@ class CompanyFactResource extends Resource
         ];
     }
 
+    /**
+     * REMOVED (Dec 2026): the company facts page is gone from the admin menu
+     * and from the app. Kept as a closed resource rather than deleted so the
+     * routes resolve to a clean 403 instead of an error, and the table and its
+     * rows stay untouched. Delete this file and CompanyFactResource/Pages to
+     * drop it completely.
+     */
     public static function shouldRegisterNavigation(): bool
     {
-        return Auth::check() && (Auth::user()->hasRole('Super Admin') || Auth::user()->can('admin.pages.settings') ?? true);
+        return false;
+    }
+
+    public static function canViewAny(): bool
+    {
+        return false;
+    }
+
+    public static function canAccess(): bool
+    {
+        return false;
     }
 }

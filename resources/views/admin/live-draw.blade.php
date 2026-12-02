@@ -96,6 +96,19 @@
         .btn-spin { height: 48px; padding: 0 34px; border: 0; border-radius: 12px; cursor: pointer; font-weight: 900; font-size: 16px; letter-spacing: .12em;
                     color: var(--gold-ink); background: linear-gradient(135deg, var(--gold-2), var(--gold)); box-shadow: 0 10px 26px rgba(245,179,1,.3); }
         .btn-spin:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
+        .btn-live { height: 48px; border-radius: 12px; padding: 0 18px; font-weight: 900; font-size: 13.5px; letter-spacing: .06em; cursor: pointer;
+                    display: none; align-items: center; gap: 10px; border: 1px solid rgba(239,68,68,.55); color: #fecaca; background: rgba(239,68,68,.08); }
+        .btn-live.show { display: inline-flex; }
+        .btn-live:hover { background: rgba(239,68,68,.16); }
+        .btn-live .dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 0 rgba(239,68,68,.7); }
+        .btn-live.on { color: #fff; background: linear-gradient(135deg, #dc2626, #991b1b); border-color: transparent; box-shadow: 0 10px 26px rgba(220,38,38,.35); }
+        .btn-live.on .dot { background: #fff; animation: livePulse 1.4s infinite; }
+        .btn-live small { font-weight: 700; letter-spacing: 0; opacity: .85; font-size: 12px; }
+        @keyframes livePulse { 0% { box-shadow: 0 0 0 0 rgba(255,255,255,.7); } 70% { box-shadow: 0 0 0 9px rgba(255,255,255,0); } 100% { box-shadow: 0 0 0 0 rgba(255,255,255,0); } }
+        .app-live-banner { display: none; position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 40; padding: 8px 16px; border-radius: 999px;
+                    background: rgba(220,38,38,.92); color: #fff; font-weight: 800; font-size: 12.5px; letter-spacing: .04em; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+        .app-live-banner.show { display: block; }
+        body.clean .app-live-banner { display: none !important; }
         .kbd { font-size: 11.5px; color: var(--dim); text-align: center; width: 100%; }
         .kbd kbd { font-family: inherit; font-weight: 800; color: var(--muted); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel); }
 
@@ -217,6 +230,9 @@
                 </div>
             </div>
             <button class="btn-spin" id="spin" disabled>{{ __('filament.live_draw.spin') }}</button>
+            <button class="btn-live" id="live" type="button" title="Show this wheel live in the mobile app to every member of these groups">
+                <span class="dot"></span><span id="liveText">Activate live</span>
+            </button>
             <button class="btn" id="clean" type="button">⛶ {{ __('filament.live_draw.clean_view') }}</button>
             <a class="btn" href="{{ $backUrl }}">← {{ __('filament.draw_lottery.title') }}</a>
             <p class="kbd"><kbd>Space</kbd> {{ __('filament.live_draw.spin') }} · <kbd>H</kbd> {{ __('filament.live_draw.clean_view') }} · <kbd>F</kbd> Full screen</p>
@@ -252,6 +268,7 @@
     </div>
 </div>
 <div class="toast" id="toast"></div>
+<div class="app-live-banner" id="liveBanner">● LIVE IN THE APP</div>
 
 <script>
 (() => {
@@ -273,6 +290,12 @@
         membersWin: @json(__('filament.draw_lottery.members_win')),
     };
     const URLS = { pool: @json(route('admin.live-draw.pool')), spin: @json(route('admin.live-draw.spin')) };
+    const LIVE_URLS = {
+        start: @json(route('admin.live-draw.live.start')),
+        event: @json(route('admin.live-draw.live.event', ['session' => '__ID__'])),
+        end: @json(route('admin.live-draw.live.end', ['session' => '__ID__'])),
+        status: @json(route('admin.live-draw.live.status', ['session' => '__ID__'])),
+    };
     const CSRF = document.querySelector('meta[name=csrf-token]').content;
     const COLORS = ['#8c1c35','#d99a00','#1f4e79','#0f766e','#6d28d9','#c2410c','#be185d','#15803d','#0369a1','#a16207','#4338ca','#b91c1c'];
 
@@ -423,6 +446,7 @@
             $('emptyText').textContent = equb && held.length ? `${held.length} × ${T.held}` : '';
         }
         $('spin').disabled = $('hub').disabled = empty || busy;
+        updateLiveButton();
     }
 
     async function loadPool() {
@@ -435,6 +459,7 @@
             const data = await res.json();
             equb = data.equb; groups = data.groups || [];
             render(data); draw();
+            if (live && !busy) liveEvent({ type: 'idle', slices: sliceData() });
             const u = new URL(location.href); u.searchParams.set('equb', id); history.replaceState(null, '', u);
         } catch (e) { toast('Could not load the pool: ' + e.message); }
     }
@@ -442,12 +467,17 @@
     const ease = (t) => 1 - Math.pow(1 - t, 4);
 
     // Turn the wheel so a random point inside the winning slice stops under the pointer.
-    function spinTo(groupId, duration) {
+    function pickTarget(groupId) {
+        const s = slices().find(x => x.g.id === groupId);
+        if (!s) return null;
+        const pad = (s.end - s.start) * 0.15;
+        return s.start + pad + Math.random() * Math.max(0.0001, (s.end - s.start) - 2 * pad);
+    }
+
+    function spinTo(groupId, duration, presetTarget) {
         return new Promise(resolve => {
-            const s = slices().find(x => x.g.id === groupId);
-            if (!s) return resolve();
-            const pad = (s.end - s.start) * 0.15;
-            const target = s.start + pad + Math.random() * Math.max(0.0001, (s.end - s.start) - 2 * pad);
+            const target = presetTarget ?? pickTarget(groupId);
+            if (target === null) return resolve();
             const current = ((rotation % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
             let delta = (Math.PI * 2 - target) - current;
             while (delta < 0) delta += Math.PI * 2;
@@ -490,6 +520,7 @@
         if (!confirm(T.confirm.replace(':equb', equb.name).replace(':target', target))) return;
 
         busy = true; $('spin').disabled = $('hub').disabled = true; $('hub').textContent = '…';
+        liveEvent({ type: 'drawing', target, slices: sliceData() });
 
         // Keep the wheel moving while the server decides.
         let idle = true;
@@ -510,21 +541,118 @@
         if (!data.success) {
             toast(data.message || 'The draw could not be run.');
             busy = false; $('hub').textContent = T.spin; render({ totals: {}, held: [] , won_count: 0 }); await loadPool();
+            liveEvent({ type: 'idle', slices: sliceData() });
             return;
         }
 
         const winners = (data.winners || []).map(w => ({ ...w, _g: groups.find(g => g.id === w.id) }));
         for (let i = 0; i < winners.length; i++) {
-            await spinTo(winners[i].id, i === 0 ? 7000 : 5000);
+            const duration = i === 0 ? 7000 : 5000;
+            const stopAt = pickTarget(winners[i].id);
+            // Live in the app: the server schedules the spin a moment ahead
+            // and this wheel waits for the same moment, so the host's screen
+            // and every phone start turning together.
+            if (live && stopAt !== null) {
+                const ev = await liveEvent({
+                    type: 'spin', group_id: winners[i].id, stop: stopAt / (Math.PI * 2),
+                    duration, index: i, total: winners.length, slices: sliceData(),
+                });
+                if (ev && ev.starts_in_ms) await idleUntil(ev.starts_in_ms);
+            }
+            await spinTo(winners[i].id, duration, stopAt);
+            liveEvent({ type: 'winner', group_id: winners[i].id });
             document.querySelector(`.row[data-id="${winners[i].id}"]`)?.classList.add('won');
             await showWinner(winners[i], i, winners.length, winners);
             groups = groups.filter(g => g.id !== winners[i].id);   // off the wheel before the next reveal
             draw();
+            liveEvent({ type: 'idle', slices: sliceData() });
         }
 
         busy = false; $('hub').textContent = T.spin;
         await loadPool();
     }
+
+    // ---------------- Live in the mobile app ----------------
+    let live = null, livePoll = null;
+
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    // Gentle turning while waiting for the scheduled start.
+    async function idleUntil(ms) {
+        const end = performance.now() + ms;
+        await new Promise(resolve => {
+            const step = (now) => { if (now >= end) return resolve(); rotation += 0.012; draw(); requestAnimationFrame(step); };
+            requestAnimationFrame(step);
+        });
+    }
+
+    function sliceData() {
+        const full = Math.PI * 2;
+        return slices().map(s => ({ id: s.g.id, start: +(s.start / full).toFixed(6), end: +(s.end / full).toFixed(6), color: s.color }));
+    }
+
+    async function liveCall(url, body, method = 'POST') {
+        try {
+            const res = await fetch(url, {
+                method,
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': CSRF },
+                body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+            });
+            return await res.json().catch(() => ({ success: false, message: 'HTTP ' + res.status }));
+        } catch (e) { return { success: false, message: String(e) }; }
+    }
+
+    async function liveEvent(body) {
+        if (!live) return null;
+        const r = await liveCall(LIVE_URLS.event.replace('__ID__', live.id), body);
+        if (r && r.viewers !== undefined) setViewers(r.viewers);
+        if (r && r.success === false && r.message) toast(r.message);
+        return r;
+    }
+
+    function setViewers(n) { if (live) { live.viewers = n; updateLiveButton(); } }
+
+    function updateLiveButton() {
+        const b = $('live');
+        b.classList.toggle('show', !!equb);
+        b.classList.toggle('on', !!live);
+        $('liveText').innerHTML = live
+            ? `LIVE IN APP <small>· ${live.viewers || 0} watching · End</small>`
+            : 'Activate live';
+        $('liveBanner').classList.toggle('show', !!live);
+        $('liveBanner').textContent = live ? `● LIVE IN THE APP · ${live.viewers || 0} watching` : '';
+        $('equb').disabled = !!live;
+    }
+
+    async function toggleLive() {
+        if (busy) return;
+        if (live) {
+            if (!confirm('End the live draw in the app? Members will see the final results.')) return;
+            await liveCall(LIVE_URLS.end.replace('__ID__', live.id), {});
+            clearInterval(livePoll); live = null; updateLiveButton();
+            toast('Live draw ended in the app.');
+            return;
+        }
+        if (!equb) { toast('Choose an Equb first.'); return; }
+        if (!groups.length) { toast('There is nobody on the wheel to show.'); return; }
+        const r = await liveCall(LIVE_URLS.start, {
+            equb_group_id: equb.id,
+            groups: groups.map(g => ({ id: g.id, seats: g.seats, name: g.name })),
+        });
+        if (!r.success) { toast(r.message || 'Could not start the live draw.'); return; }
+        live = { id: r.session.id, viewers: 0 };
+        updateLiveButton();
+        await liveEvent({ type: 'idle', slices: sliceData() });
+        toast('Live! Members of these groups are being notified and can watch in the app.');
+        clearInterval(livePoll);
+        livePoll = setInterval(async () => {
+            if (!live) return;
+            const s = await liveCall(LIVE_URLS.status.replace('__ID__', live.id), null, 'GET');
+            if (s && s.live === false) { clearInterval(livePoll); live = null; updateLiveButton(); return; }
+            if (s && s.viewers !== undefined) setViewers(s.viewers);
+        }, 5000);
+    }
+
+    window.addEventListener('beforeunload', (e) => { if (live) { e.preventDefault(); e.returnValue = ''; } });
 
     function confetti() {
         const c = $('confetti'), x = c.getContext('2d');
@@ -548,6 +676,7 @@
     $('plus').onclick = () => bump(1);
     $('equb').addEventListener('change', loadPool);
     $('spin').addEventListener('click', spin);
+    $('live').addEventListener('click', toggleLive);
     $('hub').addEventListener('click', spin);
     $('clean').addEventListener('click', () => { document.body.classList.toggle('clean'); });
     document.addEventListener('keydown', (e) => {

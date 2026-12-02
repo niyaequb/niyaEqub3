@@ -64,7 +64,7 @@ class EqubOrderService
             $batchReference,
             $total,
             $count > 1
-                ? "Equb contribution for {$count} places"
+                ? "Equb contribution: {$count} payments"
                 : 'Equb contribution payment',
             ['batch_reference' => $batchReference, 'contributions' => $count],
             $customerIdentifier,

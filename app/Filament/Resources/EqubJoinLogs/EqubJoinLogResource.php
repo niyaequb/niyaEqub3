@@ -6,8 +6,11 @@ use App\Filament\Resources\EqubJoinLogs\Pages\ListEqubJoinLogs;
 use App\Filament\Resources\EqubJoinLogs\Tables\EqubJoinLogsTable;
 use App\Models\EqubJoinLog;
 use BackedEnum;
+use App\Filament\Resources\EqubJoinLogs\Schemas\EqubJoinLogInfolist;
 use Filament\Resources\Resource;
+use Filament\Schemas\Schema;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
@@ -29,7 +32,7 @@ class EqubJoinLogResource extends Resource
 
     public static function getNavigationLabel(): string
     {
-        return __('Join log');
+        return __('User Analysis');
     }
 
     public static function getModelLabel(): string
@@ -50,6 +53,27 @@ class EqubJoinLogResource extends Resource
     public static function table(Table $table): Table
     {
         return EqubJoinLogsTable::configure($table);
+    }
+
+    public static function infolist(Schema $schema): Schema
+    {
+        return EqubJoinLogInfolist::configure($schema);
+    }
+
+    /**
+     * The live side of every row in one go: the membership as it stands now,
+     * the member and their agent, and what has been paid into the place —
+     * summed in SQL rather than once per row.
+     */
+    public static function getEloquentQuery(): Builder
+    {
+        $paid = fn (Builder $q): Builder => $q->where('status', \App\Enums\EqubPaymentStatus::Paid->value);
+
+        return parent::getEloquentQuery()
+            ->with(['membership.equbGroup', 'member.user', 'member.agent.user'])
+            ->withCount(['payments as paid_count' => $paid])
+            ->withSum(['payments as paid_total' => $paid], 'amount')
+            ->withMax(['payments as last_paid_at' => $paid], 'payment_date');
     }
 
     public static function getPages(): array

@@ -680,7 +680,15 @@ class EqubPaymentController extends Controller
             // is constrained: the bank's access token for this order is minted
             // from it, and nothing is authorised on its strength.
             'customer_identifier' => ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9._@:-]+$/'],
-            'payment_date' => ['required', 'date'],
+            'payment_date' => ['required_without:payment_dates', 'nullable', 'date'],
+            // SEVERAL ROUNDS AT ONCE. A member may pay, say, day 1, day 2 and
+            // day 7 in one go: one bank charge, one contribution row per
+            // place per day, all tied together by batch_reference. Each day
+            // passes the same one-payment-per-round guard as a single
+            // payment. Older clients send payment_date alone and get exactly
+            // the behaviour they always had.
+            'payment_dates' => ['nullable', 'array', 'min:1', 'max:31'],
+            'payment_dates.*' => ['date', 'distinct'],
             // Optional here, unlike the single path: omitting it means the
             // platform default. Validated against the same live register, so a
             // bank that is not currently payable is refused before any row is
@@ -736,10 +744,27 @@ class EqubPaymentController extends Controller
             ], 422);
         }
 
+        // The rounds being paid: several when the member picked several days,
+        // otherwise the one payment_date. Normalised to calendar days, oldest
+        // first, so the same day cannot be counted twice in two spellings.
+        $dates = collect($data['payment_dates'] ?? [$data['payment_date']])
+            ->filter()
+            ->map(fn ($d): string => \Illuminate\Support\Carbon::parse($d)->toDateString())
+            ->unique()
+            ->sort()
+            ->values();
+
+        if ($dates->isEmpty()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Choose at least one day to pay for.',
+            ], 422);
+        }
+
         // Each place is charged its own contribution, read from the membership
         // rather than from the request: the client never gets to say what
-        // something costs.
-        $total = round((float) $memberships->sum(fn (EqubMembership $m): float => (float) $m->contribution_amount), 2);
+        // something costs. Times the number of rounds being paid.
+        $total = round((float) $memberships->sum(fn (EqubMembership $m): float => (float) $m->contribution_amount) * $dates->count(), 2);
 
         if ($total <= 0) {
             return response()->json([
@@ -786,10 +811,12 @@ class EqubPaymentController extends Controller
         // like the ownership check above: quietly dropping a place that is
         // already paid would charge a different total from the one the member
         // confirmed.
-        $round = $this->roundStatus($memberships, $data['payment_date']);
+        foreach ($dates as $day) {
+            $round = $this->roundStatus($memberships, $day);
 
-        if ($round !== 'clear') {
-            return $this->roundBlocked($round, true);
+            if ($round !== 'clear') {
+                return $this->roundBlocked($round, true);
+            }
         }
 
         // CBE batches are typed into CBE Mobile Banking: 10 digits, like a single CBE reference.
@@ -798,15 +825,23 @@ class EqubPaymentController extends Controller
             : 'EQUB-B'.strtoupper(Str::random(10));
 
         try {
-            $payments = DB::transaction(function () use ($memberships, $data, $paymentMethod, $batchReference) {
-                return $memberships->map(fn (EqubMembership $m): EqubPayment => EqubPayment::create([
-                    'equb_membership_id' => $m->id,
-                    'amount' => (float) $m->contribution_amount,
-                    'payment_date' => $data['payment_date'],
-                    'payment_method' => $paymentMethod,
-                    'status' => EqubPaymentStatus::Pending,
-                    'batch_reference' => $batchReference,
-                ]));
+            $payments = DB::transaction(function () use ($memberships, $dates, $paymentMethod, $batchReference) {
+                $rows = collect();
+
+                foreach ($dates as $day) {
+                    foreach ($memberships as $m) {
+                        $rows->push(EqubPayment::create([
+                            'equb_membership_id' => $m->id,
+                            'amount' => (float) $m->contribution_amount,
+                            'payment_date' => $day,
+                            'payment_method' => $paymentMethod,
+                            'status' => EqubPaymentStatus::Pending,
+                            'batch_reference' => $batchReference,
+                        ]));
+                    }
+                }
+
+                return $rows;
             });
         } catch (\Throwable $e) {
             Log::error('Batch Equb payment could not be created: '.$e->getMessage());
@@ -851,6 +886,8 @@ class EqubPaymentController extends Controller
             // else.
             'total_amount' => $total,
             'contributions' => $payments->count(),
+            'rounds' => $dates->count(),
+            'payment_dates' => $dates->all(),
         ], 201);
     }
 

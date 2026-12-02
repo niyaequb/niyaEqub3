@@ -138,6 +138,69 @@ class MembersTable
                         ->action(function (Member $record): void {
                             $record->user?->update(['is_active' => false]);
                         }),
+                    // Ban: stops the person signing in at all (and coming
+                    // back on the same number). Stronger than Deactivate,
+                    // and always with a reason and an end date or
+                    // "permanent". Managed under Audit & Security → Bans.
+                    Action::make('ban')
+                        ->label('Ban')
+                        ->color('danger')
+                        ->icon('heroicon-s-no-symbol')
+                        ->visible(fn (Member $record): bool => Auth::check()
+                            && (Auth::user()->hasRole('Super Admin') || Auth::user()->can('bans.create'))
+                            && $record->user !== null
+                            && ! $record->user->isBanned())
+                        ->modalHeading(fn (Member $record): string => 'Ban '.($record->full_name ?: $record->user?->phone))
+                        ->modalDescription('They are signed out on their next request and cannot sign in or register again with this number. Their Equbs and payments are not touched.')
+                        ->schema([
+                            \Filament\Forms\Components\Select::make('category')
+                                ->label('Category')
+                                ->options(\App\Models\Ban::CATEGORIES)
+                                ->required(),
+                            \Filament\Forms\Components\Select::make('duration')
+                                ->label('Duration')
+                                ->options(\App\Filament\Resources\Bans\BanResource::DURATIONS)
+                                ->default('7d')
+                                ->live()
+                                ->required(),
+                            \Filament\Forms\Components\DateTimePicker::make('banned_until')
+                                ->label('Until')
+                                ->seconds(false)
+                                ->minDate(now())
+                                ->visible(fn (\Filament\Schemas\Components\Utilities\Get $get): bool => $get('duration') === 'custom')
+                                ->required(fn (\Filament\Schemas\Components\Utilities\Get $get): bool => $get('duration') === 'custom'),
+                            \Filament\Forms\Components\Textarea::make('reason')
+                                ->label('Reason (shown to the member)')
+                                ->rows(3)
+                                ->required()
+                                ->maxLength(1000),
+                        ])
+                        ->action(function (Member $record, array $data): void {
+                            $until = match ($data['duration']) {
+                                '1d' => now()->addDay(),
+                                '3d' => now()->addDays(3),
+                                '7d' => now()->addDays(7),
+                                '30d' => now()->addDays(30),
+                                '90d' => now()->addDays(90),
+                                'custom' => $data['banned_until'] ?? null,
+                                default => null,
+                            };
+
+                            \App\Models\Ban::create([
+                                'user_id' => $record->user_id,
+                                'phone' => $record->user?->phone,
+                                'name' => $record->full_name ?: $record->user?->name,
+                                'category' => $data['category'],
+                                'reason' => $data['reason'],
+                                'banned_until' => $until,
+                                'banned_by' => Auth::id(),
+                            ]);
+
+                            \Filament\Notifications\Notification::make()
+                                ->title('Member banned')
+                                ->success()
+                                ->send();
+                        }),
                     Action::make('verify_phone')
                         ->label('Verify Phone')
                         ->color('success')

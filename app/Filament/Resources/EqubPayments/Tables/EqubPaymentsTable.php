@@ -105,6 +105,7 @@ class EqubPaymentsTable
                     ->sortable()
                     ->description(fn (EqubPayment $record): ?string => match (true) {
                         filled($record->bank_transaction_id) => 'Bank confirmed',
+                        $record->isManualTopUp() => 'Manual top-up',
                         $record->isPaid() => 'Marked by hand',
                         default => null,
                     }),
@@ -121,6 +122,17 @@ class EqubPaymentsTable
                     ->sortable()
                     ->placeholder('—')
                     ->description(fn (EqubPayment $record): ?string => $record->bank_transaction_id),
+
+                TextColumn::make('ref_no')
+                    ->label('Ref No')
+                    ->searchable()
+                    ->copyable()
+                    ->placeholder('—')
+                    ->description(fn (EqubPayment $record): ?string => $record->recorded_by
+                        ? 'By '.($record->recordedBy?->name ?? 'admin #'.$record->recorded_by)
+                        : null)
+                    ->tooltip(fn (EqubPayment $record): ?string => $record->reason)
+                    ->toggleable(),
 
                 TextColumn::make('payment_method')
                     ->label('Method')

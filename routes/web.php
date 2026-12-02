@@ -116,6 +116,16 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(function () {
         ->middleware('throttle:10,1')
         ->name('admin.live-draw.spin');
 
+    // Live in the mobile app: open, drive and close a broadcast of the wheel.
+    Route::post('/live-draw/live', [\App\Http\Controllers\Admin\LiveDrawController::class, 'liveStart'])
+        ->name('admin.live-draw.live.start');
+    Route::post('/live-draw/live/{session}/event', [\App\Http\Controllers\Admin\LiveDrawController::class, 'liveEvent'])
+        ->name('admin.live-draw.live.event');
+    Route::post('/live-draw/live/{session}/end', [\App\Http\Controllers\Admin\LiveDrawController::class, 'liveEnd'])
+        ->name('admin.live-draw.live.end');
+    Route::get('/live-draw/live/{session}', [\App\Http\Controllers\Admin\LiveDrawController::class, 'liveStatus'])
+        ->name('admin.live-draw.live.status');
+
     // Members PDF export, queued from the Members table Export modal.
     // Signed + short-lived; the export details sit in the admin's own session.
     Route::get('/members/export/pdf/{token}', [\App\Http\Controllers\MemberExportController::class, 'pdf'])

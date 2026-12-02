@@ -94,6 +94,21 @@ class EqubPaymentInfolist
 
                     TextEntry::make('id')
                         ->label('Payment #'),
+
+                    TextEntry::make('ref_no')
+                        ->label('Ref No')
+                        ->copyable()
+                        ->placeholder('—')
+                        ->helperText('Slip / transfer / receipt number entered by the operator'),
+
+                    TextEntry::make('recordedBy.name')
+                        ->label('Recorded by')
+                        ->placeholder('— (not entered by hand)'),
+
+                    TextEntry::make('reason')
+                        ->label('Reason')
+                        ->placeholder('—')
+                        ->columnSpanFull(),
                 ]),
 
             // ---------------------------------------------------------------

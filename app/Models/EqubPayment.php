@@ -23,6 +23,13 @@ class EqubPayment extends Model
         // See the add_batch_reference migration.
         'batch_reference',
 
+        // Manual top-ups and admin-recorded contributions: the slip/receipt
+        // number, why it was entered by hand, and who entered it. See the
+        // add_manual_topup_fields migration.
+        'ref_no',
+        'reason',
+        'recorded_by',
+
         // What the bank says about the transaction that settled this row.
         // Written only by markAsPaid(), from a verified gateway response —
         // never from a request. See the add_bank_settlement migration.
@@ -144,6 +151,18 @@ class EqubPayment extends Model
     public function statementLines(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(BankStatementLine::class, 'equb_payment_id');
+    }
+
+    /** The admin user who entered this contribution by hand, if anyone did. */
+    public function recordedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'recorded_by');
+    }
+
+    /** Every row of the same top-up or batch, this one included. */
+    public function isManualTopUp(): bool
+    {
+        return str_starts_with((string) $this->batch_reference, 'TOPUP-');
     }
 
     public function reconciledBy(): BelongsTo

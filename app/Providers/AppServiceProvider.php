@@ -37,6 +37,10 @@ class AppServiceProvider extends ServiceProvider
         // The permanent "who joined which Equb, and when" record.
         \App\Models\EqubMembership::observe(\App\Observers\EqubMembershipObserver::class);
 
+        // Back-office audit trail: every create / update / delete, approval,
+        // ban and sign-in made on the admin website. See ActivityLogger.
+        \App\Support\Audit\ActivityLogger::register();
+
         FilamentView::registerRenderHook(
             'panels::body.end',
             fn (): string => \Livewire\Livewire::mount('manual-draw-player'),

@@ -74,6 +74,11 @@ class AuthService
             return $this->unverifiedPhone();
         }
 
+        // A banned number cannot come back as a new account.
+        if ($ban = \App\Models\Ban::activeFor(null, (string) ($data['phone'] ?? ''))) {
+            return $ban->toApiError();
+        }
+
         try {
             $user = DB::transaction(function () use ($data) {
                 $type = $data['type'] ?? 'member';
@@ -268,6 +273,10 @@ class AuthService
                 'status' => 'error',
                 'message' => 'Invalid credentials.',
             ];
+        }
+
+        if ($ban = \App\Models\Ban::activeFor($user)) {
+            return $ban->toApiError();
         }
 
         if (! $user->is_active) {

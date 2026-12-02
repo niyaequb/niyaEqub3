@@ -73,6 +73,23 @@ enum EqubPaymentMethod: string
         ));
     }
 
+    /**
+     * Methods an operator may record from the admin panel's Create Equb
+     * Payment page: every bank, plus Manual top-up.
+     *
+     * Manual came back for one purpose only — money a member handed over or
+     * transferred outside the app, entered by an operator with a Ref No and a
+     * Reason (both stored on the row, along with who recorded it). It is still
+     * NOT selectable through the API or the apps: selectable() and
+     * isSelectable() are unchanged, so no member-facing path can create one.
+     *
+     * @return array<int, self>
+     */
+    public static function adminSelectable(): array
+    {
+        return [...self::selectable(), self::Manual];
+    }
+
     /** Whether a new contribution may be created with this method. */
     public function isSelectable(): bool
     {
@@ -100,6 +117,10 @@ enum EqubPaymentMethod: string
      */
     public function label(): string
     {
+        if ($this === self::Manual) {
+            return 'Manual top-up';
+        }
+
         if (! $this->isSelectable()) {
             return $this->name.' (retired)';
         }

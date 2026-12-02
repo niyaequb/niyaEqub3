@@ -135,4 +135,139 @@ class EqubJoinLog extends Model
     {
         return self::SOURCES[$this->source] ?? (string) $this->source;
     }
+
+    // ------------------------------------------------------------------
+    // Live links, for the analysis screen.
+    //
+    // The copied columns above are the record of what was true at the moment
+    // of joining and never change. These relations read what is true NOW —
+    // whether the place is still active, what has been paid into it — so the
+    // Join log can show both side by side. Either may be null: a membership
+    // can be removed later, and a held seat has no member row.
+    // ------------------------------------------------------------------
+
+    public function membership(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(EqubMembership::class, 'equb_membership_id');
+    }
+
+    public function member(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Member::class, 'member_id');
+    }
+
+    public function sponsor(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Member::class, 'sponsor_member_id');
+    }
+
+    /** Every contribution recorded against the place this row is about. */
+    public function payments(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(EqubPayment::class, 'equb_membership_id', 'equb_membership_id');
+    }
+
+    /** Rounds the Equb runs for (0 when the group no longer says). */
+    public function totalRounds(): int
+    {
+        return max(0, (int) ($this->membership?->equbGroup?->duration_value ?? 0));
+    }
+
+    /**
+     * Rounds the calendar has asked for so far: the join day is round 1 and
+     * one more falls due every `frequency` days, capped at the Equb's length.
+     * The same arithmetic as the receivables report, kept cheap enough to run
+     * on every row of a table.
+     */
+    public function roundsDue(): int
+    {
+        $membership = $this->membership;
+        $start = $membership?->join_date ?? $this->joined_at;
+        $frequency = max(1, (int) ($membership?->contribution_frequency_days ?? $this->contribution_frequency_days ?? 1));
+
+        if ($start === null || $start->isFuture()) {
+            return 0;
+        }
+
+        $due = intdiv((int) $start->copy()->startOfDay()->diffInDays(now()->startOfDay()), $frequency) + 1;
+        $total = $this->totalRounds();
+
+        return $total > 0 ? min($due, $total) : $due;
+    }
+
+    /** Paid contributions, from withCount when the query loaded it. */
+    public function paidRounds(): int
+    {
+        return (int) ($this->attributes['paid_count'] ?? $this->payments()->where('status', \App\Enums\EqubPaymentStatus::Paid)->count());
+    }
+
+    public function paidTotal(): float
+    {
+        return (float) ($this->attributes['paid_total'] ?? $this->payments()->where('status', \App\Enums\EqubPaymentStatus::Paid)->sum('amount'));
+    }
+
+    /** Rounds due and not paid. Never negative: paying ahead is not debt. */
+    public function overdueRounds(): int
+    {
+        return max(0, $this->roundsDue() - $this->paidRounds());
+    }
+
+    public function overdueAmount(): float
+    {
+        $amount = (float) ($this->membership?->contribution_amount ?? $this->contribution_amount ?? 0);
+
+        return round($this->overdueRounds() * $amount, 2);
+    }
+
+    /** 0–100: how much of the whole Equb this place has paid. */
+    public function progressPercent(): int
+    {
+        $total = $this->totalRounds();
+
+        return $total > 0 ? (int) min(100, round($this->paidRounds() / $total * 100)) : 0;
+    }
+
+    /**
+     * One word for where the place stands today, for the table badge.
+     *
+     *   removed   the membership no longer exists
+     *   left      cancelled / terminated / completed
+     *   never     due rounds, nothing paid at all
+     *   overdue   paid something, but behind
+     *   ahead     paid more rounds than are due
+     *   on_track  exactly up to date
+     */
+    public function health(): string
+    {
+        $membership = $this->membership;
+
+        if (! $membership) {
+            return 'removed';
+        }
+
+        $status = $membership->status instanceof \BackedEnum ? $membership->status->value : (string) $membership->status;
+
+        if ($status !== 'active') {
+            return 'left';
+        }
+
+        $due = $this->roundsDue();
+        $paid = $this->paidRounds();
+
+        return match (true) {
+            $paid === 0 && $due > 0 => 'never',
+            $paid < $due => 'overdue',
+            $paid > $due => 'ahead',
+            default => 'on_track',
+        };
+    }
+
+    public const HEALTH = [
+        'on_track' => ['On track', 'success'],
+        'ahead' => ['Paid ahead', 'info'],
+        'overdue' => ['Behind', 'warning'],
+        'never' => ['Never paid', 'danger'],
+        'left' => ['Left / closed', 'gray'],
+        'removed' => ['Removed', 'gray'],
+    ];
 }

@@ -67,6 +67,7 @@ class EqubPaymentResource extends Resource
             'membership.member.user',
             'membership.sponsor',
             'membership.equbGroup.package',
+            'recordedBy',
         ]);
     }
 
