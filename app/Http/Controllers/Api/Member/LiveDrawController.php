@@ -39,10 +39,31 @@ class LiveDrawController extends Controller
             ->all();
     }
 
+    /** @return array<int, int> */
+    protected function myMembershipIds(Request $request): array
+    {
+        $member = $request->user()?->member;
+
+        if (! $member) {
+            return [];
+        }
+
+        return EqubMembership::query()
+            ->where(fn ($q) => $q->where('member_id', $member->id)->orWhere('sponsor_member_id', $member->id))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
     protected function concerns(LiveDrawSession $session, array $mine): bool
     {
-        return in_array((int) $session->equb_group_id, $mine, true)
-            || array_intersect(array_map('intval', $session->group_ids ?? []), $mine) !== [];
+        if (in_array((int) $session->equb_group_id, $mine, true)) {
+            return true;
+        }
+
+        // In member mode the wheel's ids are memberships, not groups.
+        return ! $session->isMemberMode()
+            && array_intersect(array_map('intval', $session->group_ids ?? []), $mine) !== [];
     }
 
     public function active(Request $request): JsonResponse
@@ -86,7 +107,7 @@ class LiveDrawController extends Controller
 
         return response()->json([
             'status' => 'success',
-            'data' => $session->toMemberPayload($mine),
+            'data' => $session->toMemberPayload($mine, $this->myMembershipIds($request)),
         ]);
     }
 }

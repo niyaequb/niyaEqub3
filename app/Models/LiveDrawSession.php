@@ -74,6 +74,18 @@ class LiveDrawSession extends Model
         $groups = $this->groups ?? [];
         $missing = array_values(array_diff(array_map('intval', $ids), array_map('intval', array_keys($groups))));
 
+        if ($missing && $this->isMemberMode()) {
+            // Member mode: ids are memberships; they only need a number.
+            $next = count($groups) + 1;
+            foreach ($missing as $id) {
+                $groups[(string) $id] = ['n' => $next++, 'name' => null, 'seats' => 1];
+            }
+            $this->groups = $groups;
+            $this->group_ids = array_values(array_unique(array_merge($this->group_ids ?? [], array_map('intval', $ids))));
+
+            return;
+        }
+
         if ($missing) {
             $next = count($groups) + 1;
             foreach (EqubGroup::query()->whereIn('id', $missing)->get() as $g) {
@@ -86,6 +98,12 @@ class LiveDrawSession extends Model
             $this->groups = $groups;
             $this->group_ids = array_values(array_unique(array_merge($this->group_ids ?? [], array_map('intval', $ids))));
         }
+    }
+
+    /** Wheel of individual members (ids are membership ids) rather than Group Equbs. */
+    public function isMemberMode(): bool
+    {
+        return (($this->state ?? [])['mode'] ?? 'groups') === 'members';
     }
 
     /** The label a phone shows for a group. Never the real name. */
@@ -124,11 +142,12 @@ class LiveDrawSession extends Model
      * start a spin at the same instant as the host.
      *
      * @param  array<int, int>  $myGroupIds
+     * @param  array<int, int>  $myMembershipIds
      */
-    public function toMemberPayload(array $myGroupIds): array
+    public function toMemberPayload(array $myGroupIds, array $myMembershipIds = []): array
     {
         $state = $this->state ?? [];
-        $mine = array_flip(array_map('intval', $myGroupIds));
+        $mine = array_flip(array_map('intval', $this->isMemberMode() ? $myMembershipIds : $myGroupIds));
         $groups = $this->groups ?? [];
 
         $slices = collect($state['slices'] ?? [])->map(function (array $s) use ($mine, $groups): array {
@@ -166,6 +185,7 @@ class LiveDrawSession extends Model
             'seq' => $this->seq,
             'status' => $this->isLive() ? 'live' : 'ended',
             'equb_name' => $this->equb_name,
+            'mode' => $this->isMemberMode() ? 'members' : 'groups',
             'round_number' => $this->round_number,
             'phase' => $state['phase'] ?? 'waiting',
             'target' => $state['target'] ?? null,

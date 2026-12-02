@@ -50,7 +50,21 @@ class LiveDrawController extends Controller
         $board = $this->board->board($equbId ?: null);
         $parent = $board['equb'];
 
+        // An Equb with no Group Equbs under it is drawn member by member, so
+        // the wheel shows its members instead.
+        if ($parent && $board['rows']->isEmpty()) {
+            return response()->json($this->memberPool($parent));
+        }
+
+        $totals = $board['totals'];
+        // The three counters, as the page labels them:
+        //   on the wheel          eligible Group Equbs
+        //   eligible members      member seats inside them
+        //   Group Equbs (Family)  every Group Equb under this Equb
+        $totals['company_seats'] = $board['rows']->count();
+
         return response()->json([
+            'mode' => 'groups',
             'equb' => $parent ? [
                 'id' => $parent->id,
                 'name' => $parent->name,
@@ -58,7 +72,7 @@ class LiveDrawController extends Controller
                 'rounds' => $board['rounds'],
                 'round_number' => $board['round_number'],
             ] : null,
-            'totals' => $board['totals'],
+            'totals' => $totals,
             'groups' => $board['rows']
                 ->where('eligible', true)
                 ->values()
@@ -110,6 +124,10 @@ class LiveDrawController extends Controller
             return response()->json(['success' => false, 'message' => __('filament.lottery.already_running')], 429);
         }
 
+        if ($this->board->board($parent->id)['rows']->isEmpty()) {
+            return $this->spinMembers($parent, (int) $data['target'], $request->boolean('live'));
+        }
+
         $result = app(GroupEqubLotteryService::class)->draw(
             $parent,
             (int) $data['target'],
@@ -155,7 +173,9 @@ class LiveDrawController extends Controller
             'groups.*.id' => ['required', 'integer'],
             'groups.*.seats' => ['nullable', 'integer'],
             'groups.*.name' => ['nullable', 'string', 'max:255'],
+            'mode' => ['nullable', 'in:groups,members'],
         ]);
+        $mode = $data['mode'] ?? 'groups';
 
         $parent = EqubGroup::find($data['equb_group_id']);
         if (! $parent) {
@@ -184,7 +204,7 @@ class LiveDrawController extends Controller
             'status' => 'live',
             'groups' => $groups,
             'group_ids' => array_map('intval', array_keys($groups)),
-            'state' => ['phase' => 'waiting', 'slices' => [], 'spin' => null, 'winners' => []],
+            'state' => ['mode' => $mode, 'phase' => 'waiting', 'slices' => [], 'spin' => null, 'winners' => []],
             'seq' => 1,
             'started_by' => Auth::id(),
             'last_event_at' => now(),
@@ -193,7 +213,11 @@ class LiveDrawController extends Controller
         // (The Activity log records the new session by itself.)
 
         // Tell the members, after the response so the host is not kept waiting.
-        $groupIds = $session->group_ids;
+        // Who to notify: everyone with a place on this Equb. In member mode
+        // the wheel's ids are memberships, so it is the Equb itself.
+        $groupIds = $mode === 'members'
+            ? [$parent->id]
+            : array_merge($session->group_ids, [$parent->id]);
         $sessionId = $session->id;
         $name = $parent->name;
         dispatch(function () use ($groupIds, $sessionId, $name): void {
@@ -342,6 +366,105 @@ class LiveDrawController extends Controller
         return response()->json([
             'live' => $session->isLive(),
             'viewers' => $session->viewerCount(),
+        ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Member mode: an Equb drawn member by member (no Group Equbs under it)
+    // ------------------------------------------------------------------
+
+    /** The wheel for an Equb whose members are drawn individually. */
+    protected function memberPool(EqubGroup $parent): array
+    {
+        $entries = app(\App\Services\EqubDrawService::class)->entriesFor($parent);
+        $eligible = $entries->filter(fn ($e) => $e->eligible)->values();
+        $totalWeight = (float) $eligible->sum(fn ($e) => max(0.0, (float) $e->weight));
+
+        $phones = \App\Models\EqubMembership::query()
+            ->with(['member.user', 'sponsor.user'])
+            ->whereIn('id', $entries->pluck('membershipId'))
+            ->get()
+            ->mapWithKeys(fn ($m) => [$m->id => $m->payerUser()?->phone]);
+
+        $perPerson = (float) rescue(fn () => $parent->contributionPerPerson(), (float) $parent->fixed_contribution_amount, false);
+        $rounds = (int) rescue(fn () => max(1, $parent->totalRounds()), 1, false);
+
+        return [
+            'mode' => 'members',
+            'equb' => [
+                'id' => $parent->id,
+                'name' => $parent->name,
+                'per_person' => $perPerson,
+                'rounds' => $rounds,
+                'round_number' => (int) rescue(fn () => $parent->nextRoundNumber(), $parent->draws()->count() + 1, false),
+            ],
+            'totals' => [
+                'eligible_groups' => $eligible->count(),   // on the wheel
+                'member_seats' => $eligible->count(),      // eligible members
+                'company_seats' => 0,                      // Group Equbs (Family)
+            ],
+            'groups' => $eligible->map(fn ($e): array => [
+                'id' => $e->membershipId,
+                'name' => $e->name,
+                'owner' => $phones[$e->membershipId] ?? '',
+                'seats' => 1,
+                'member_seats' => 1,
+                'company_seats' => 0,
+                'odds' => $totalWeight > 0
+                    ? round(max(0.0, (float) $e->weight) / $totalWeight * 100, 2)
+                    : round(100 / max(1, $eligible->count()), 2),
+                'pot' => round($perPerson * $rounds, 2),
+                'members_win' => round($perPerson * $rounds, 2),
+            ])->all(),
+            'held' => $entries->filter(fn ($e) => ! $e->eligible)->values()->map(fn ($e): array => [
+                'name' => $e->name,
+                'reason' => (string) ($e->reason() ?? ''),
+            ])->all(),
+            'won_count' => $entries->filter(fn ($e) => $e->standing->hasWon)->count(),
+        ];
+    }
+
+    /**
+     * Draw [$target] members, one at a time, through the same EqubDrawService
+     * the "Run Draw" button uses. While live in the app the usual
+     * "draw started / completed" pushes are skipped — members are already
+     * watching the wheel — but winners still get their SMS.
+     */
+    protected function spinMembers(EqubGroup $parent, int $target, bool $live): JsonResponse
+    {
+        $service = app(\App\Services\EqubDrawService::class);
+        $winners = collect();
+        $lastDraw = null;
+        $message = null;
+
+        for ($i = 0; $i < $target; $i++) {
+            $result = $service->runDraw($parent->id, Auth::id(), $live);
+            if (! ($result['success'] ?? false)) {
+                $message = $result['message'] ?? __('filament.lottery.not_run');
+                break;
+            }
+            $lastDraw = $result['draw'];
+            $m = $lastDraw->winnerMembership;
+            $winners->push([
+                'id' => (int) $lastDraw->winner_membership_id,
+                'name' => $m?->displayName() ?? 'Member',
+                'seats' => 1,
+                'owner' => $m?->payerUser()?->phone,
+            ]);
+        }
+
+        if ($winners->isEmpty()) {
+            return response()->json(['success' => false, 'message' => $message ?? __('filament.lottery.not_run')], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'draw_id' => $lastDraw?->id,
+            'round' => $lastDraw?->round_number,
+            'members_won' => $winners->count(),
+            'winners' => $winners->values(),
+            // Fewer winners than asked (daily limit, nobody left): say why.
+            'note' => $winners->count() < $target ? $message : null,
         ]);
     }
 

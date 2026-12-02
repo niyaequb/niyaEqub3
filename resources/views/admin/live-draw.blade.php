@@ -243,14 +243,14 @@
         <div class="panel">
             <h3>{{ __('filament.live_draw.pool') }}</h3>
             <div class="stats">
-                <div class="stat gold"><b id="sGroups">0</b><span>{{ __('filament.lottery.groups_waiting') }}</span></div>
-                <div class="stat"><b id="sSeats">0</b><span>{{ __('filament.draw_lottery.member_seats') }}</span></div>
-                <div class="stat"><b id="sCompany">0</b><span>{{ __('filament.draw_lottery.company_seats') }}</span></div>
+                <div class="stat gold"><b id="sGroups">0</b><span id="lGroups">On the wheel</span></div>
+                <div class="stat"><b id="sSeats">0</b><span>Eligible members</span></div>
+                <div class="stat"><b id="sCompany">0</b><span>Group Equbs (Family)</span></div>
                 <div class="stat"><b id="sPer">0</b><span>{{ __('filament.lottery.per_person') }} (ETB)</span></div>
             </div>
         </div>
         <div class="panel list-panel">
-            <h3>{{ __('filament.live_draw.groups_and_odds') }} <span id="listCount"></span></h3>
+            <h3><span id="listTitle">{{ __('filament.live_draw.groups_and_odds') }}</span> <span id="listCount"></span></h3>
             <div class="list" id="list"><p class="placeholder">—</p></div>
         </div>
     </aside>
@@ -302,6 +302,8 @@
     const $ = (id) => document.getElementById(id);
     const canvas = $('wheel'), ctx = canvas.getContext('2d');
     let groups = [], equb = null, rotation = 0, busy = false, size = 300, lights = 0;
+    // 'members': an Equb drawn member by member (no Group Equbs under it).
+    let mode = 'groups';
 
     const fmt = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -407,6 +409,7 @@
         $('sGroups').textContent = tot.eligible_groups ?? 0;
         $('sSeats').textContent = tot.member_seats ?? 0;
         $('sCompany').textContent = tot.company_seats ?? 0;
+        $('listTitle').textContent = mode === 'members' ? 'Members and chances' : @json(__('filament.live_draw.groups_and_odds'));
         $('sPer').textContent = equb ? fmt(equb.per_person) : 0;
 
         $('equbName').textContent = equb ? equb.name : T.title;
@@ -425,12 +428,14 @@
                 <div class="row" data-id="${s.g.id}">
                     <span class="dot" style="background:${s.color}"></span>
                     <span><b>${esc(s.g.name)}</b>
-                        <small>${s.g.member_seats} ${esc(T.seats)}${s.g.company_seats ? ` + ${s.g.company_seats} ${esc(T.company)}` : ''}</small>
+                        <small>${mode === 'members'
+                            ? esc(s.g.owner || 'Member')
+                            : `${s.g.member_seats} ${esc(T.seats)}${s.g.company_seats ? ` + ${s.g.company_seats} ${esc(T.company)}` : ''}`}</small>
                         <div class="bar"><i style="width:${Math.min(100, s.g.odds)}%;background:${s.color}"></i></div></span>
                     <span class="od">${Number(s.g.odds).toFixed(1)}%</span>
                 </div>`).join('');
         } else {
-            html += `<p class="placeholder">${equb ? esc(T.noPool) : '—'}</p>`;
+            html += `<p class="placeholder">${equb ? esc(mode === 'members' ? 'No member of this Equb is eligible for the draw yet.' : T.noPool) : '—'}</p>`;
         }
         if (held.length) {
             html += `<div class="held-title">${esc(T.held)} (${held.length})</div>` + held.map(h => `
@@ -442,7 +447,7 @@
         const empty = !groups.length;
         $('emptyState').classList.toggle('show', empty);
         if (empty) {
-            $('emptyTitle').textContent = equb ? T.noPool : T.choose;
+            $('emptyTitle').textContent = equb ? (mode === 'members' ? 'No member is eligible for this draw yet.' : T.noPool) : T.choose;
             $('emptyText').textContent = equb && held.length ? `${held.length} × ${T.held}` : '';
         }
         $('spin').disabled = $('hub').disabled = empty || busy;
@@ -457,7 +462,7 @@
             const res = await fetch(`${URLS.pool}?equb=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const data = await res.json();
-            equb = data.equb; groups = data.groups || [];
+            equb = data.equb; groups = data.groups || []; mode = data.mode || 'groups';
             render(data); draw();
             if (live && !busy) liveEvent({ type: 'idle', slices: sliceData() });
             const u = new URL(location.href); u.searchParams.set('equb', id); history.replaceState(null, '', u);
@@ -500,7 +505,7 @@
             $('wName').textContent = w.name;
             $('wOwner').textContent = w.owner || '';
             const g = w._g || {};
-            $('wMeta').innerHTML = `<span><em>${w.seats}</em> ${esc(T.seats)}</span>`
+            $('wMeta').innerHTML = (mode === 'members' ? '' : `<span><em>${w.seats}</em> ${esc(T.seats)}</span>`)
                 + (g.company_seats ? `<span><em>${g.company_seats}</em> ${esc(T.company)}</span>` : '')
                 + (g.members_win ? `<span>${esc(T.membersWin)} <em>${fmt(g.members_win)} ETB</em></span>` : '');
             const last = i === total - 1;
@@ -532,7 +537,7 @@
             const res = await fetch(URLS.spin, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': CSRF },
-                body: JSON.stringify({ equb_group_id: equb.id, target }),
+                body: JSON.stringify({ equb_group_id: equb.id, target, live: !!live }),
             });
             data = await res.json().catch(() => ({ success: false, message: 'HTTP ' + res.status }));
         } catch (e) { data = { success: false, message: String(e) }; }
@@ -545,6 +550,7 @@
             return;
         }
 
+        if (data.note) toast(data.note);
         const winners = (data.winners || []).map(w => ({ ...w, _g: groups.find(g => g.id === w.id) }));
         for (let i = 0; i < winners.length; i++) {
             const duration = i === 0 ? 7000 : 5000;
@@ -633,9 +639,10 @@
             return;
         }
         if (!equb) { toast('Choose an Equb first.'); return; }
-        if (!groups.length) { toast('There is nobody on the wheel to show.'); return; }
+        if (!groups.length) { toast('Nobody is eligible for this draw yet, so there is nothing to show live. The list on the right says why each member is held back.'); return; }
         const r = await liveCall(LIVE_URLS.start, {
             equb_group_id: equb.id,
+            mode,
             groups: groups.map(g => ({ id: g.id, seats: g.seats, name: g.name })),
         });
         if (!r.success) { toast(r.message || 'Could not start the live draw.'); return; }
