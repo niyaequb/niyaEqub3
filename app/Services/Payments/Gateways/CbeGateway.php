@@ -192,6 +192,16 @@ class CbeGateway implements PaymentGateway
     {
         $request = (array) ($data['request'] ?? []);
 
+        // CBE's Payment call names the account it credited (Credit_Acct_Number,
+        // Niya's collection account) but NOT the account it debited, and it
+        // carries no receipt link. So the admin page can show "Settled into"
+        // but has nothing to put in "Paid from account" or "Receipt". The
+        // credited account is filed where that page reads it for every bank.
+        $credit = trim((string) ($request['Credit_Acct_Number'] ?? '')) ?: $this->creditAccount();
+        if ($data !== []) {
+            $data['data'] = ['credit_account' => $credit] + (array) ($data['data'] ?? []);
+        }
+
         return array_filter([
             'transaction_id' => $request['Cbe_Txn_Ref'] ?? null,
             'bank_reference' => $request['End_To_End_Txn_Id'] ?? null,

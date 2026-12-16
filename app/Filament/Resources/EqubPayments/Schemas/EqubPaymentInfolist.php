@@ -143,12 +143,18 @@ class EqubPaymentInfolist
                     TextEntry::make('bank_payer_name')
                         ->label('Payer name')
                         ->placeholder('Not published by the bank')
-                        ->helperText('Dashen return the account and phone, not the name'),
+                        ->helperText(fn (EqubPayment $record): ?string => match (self::method($record)) {
+                            'dashen' => 'Dashen return the account and phone, not the name',
+                            'cbe' => 'The CBE account holder, as sent by CBE',
+                            default => null,
+                        }),
 
                     TextEntry::make('bank_payer_account')
                         ->label('Paid from account')
                         ->copyable()
-                        ->placeholder('—'),
+                        ->placeholder(fn (EqubPayment $record): string => self::method($record) === 'cbe'
+                            ? 'Not sent by CBE'
+                            : '—'),
 
                     TextEntry::make('bank_payer_phone')
                         ->label('Payer phone')
@@ -158,6 +164,10 @@ class EqubPaymentInfolist
                     TextEntry::make('bank_payload.data.credit_account')
                         ->label('Settled into')
                         ->copyable()
+                        // CBE rows settled before this field was filed carry
+                        // the credited account only inside the raw request.
+                        ->state(fn (EqubPayment $record): ?string => data_get($record->bank_payload, 'data.credit_account')
+                            ?: data_get($record->bank_payload, 'request.Credit_Acct_Number'))
                         ->placeholder('—')
                         ->helperText('Niya settlement account'),
 
@@ -167,13 +177,17 @@ class EqubPaymentInfolist
                         ->helperText('What the member is holding on their receipt'),
 
                     TextEntry::make('bank_reference')
-                        ->label('FT reference')
+                        ->label(fn (EqubPayment $record): string => self::method($record) === 'cbe'
+                            ? 'End-to-end id'
+                            : 'FT reference')
                         ->copyable()
                         ->placeholder('—'),
 
                     TextEntry::make('bank_receipt_url')
                         ->label('Receipt')
-                        ->placeholder('—')
+                        ->placeholder(fn (EqubPayment $record): string => self::method($record) === 'cbe'
+                            ? 'CBE does not send a receipt link'
+                            : '—')
                         ->formatStateUsing(fn (): string => 'Open the bank receipt')
                         ->url(fn (EqubPayment $record): ?string => $record->bank_receipt_url, shouldOpenInNewTab: true),
                 ]),
@@ -192,7 +206,10 @@ class EqubPaymentInfolist
                                 .'confirmed with the bank. There is no transaction record attached to it.',
                             $record->status->value === 'failed' => 'The bank has no completed transaction for this '
                                 .'order. Either the member never finished it, or the charge was refused.',
-                            default => 'Waiting on the bank. Settlement asks Dashen about every pending '
+                            self::method($record) === 'cbe' => 'Waiting for the member to pay this code in CBE '
+                                .'Mobile Banking. CBE calls Niya the moment it is paid, and this row fills in '
+                                .'on its own.',
+                            default => 'Waiting on the bank. Settlement asks the bank about every pending '
                                 .'contribution every few minutes; this row will fill in on its own once the '
                                 .'money is confirmed.',
                         }),
@@ -282,5 +299,13 @@ class EqubPaymentInfolist
                         ->placeholder('—'),
                 ]),
         ]);
+    }
+
+    /** The bank slug of a row ('dashen', 'cbe', ...), whether cast to an enum or not. */
+    protected static function method(EqubPayment $record): string
+    {
+        $method = $record->payment_method;
+
+        return (string) ($method instanceof \BackedEnum ? $method->value : $method);
     }
 }
