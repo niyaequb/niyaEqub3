@@ -103,12 +103,17 @@ class EqubGroupForm
                     ->live(),
                     // ->required(fn ($get) => $get('duration_type') === \App\Enums\EqubDurationType::Fixed->value)
                     // ->visible(fn ($get) => $get('duration_type') === \App\Enums\EqubDurationType::Fixed->value),
-                // DateTimePicker::make('registration_open_at')
-                //     ->label(__('filament.equb_group.registration_open_at'))
-                //     ->required(),
-                // DateTimePicker::make('registration_close_at')
-                //     ->label(__('filament.equb_group.registration_close_at'))
-                //     ->nullable(),
+                // Registration window. Members can join only while the group is
+                // in Registration status AND now is between these two (an empty
+                // one means no limit on that side). See EqubGroup::isRegistrationOpen().
+                DateTimePicker::make('registration_open_at')
+                    ->label(__('filament.equb_group.registration_open_at'))
+                    ->nullable()
+                    ->helperText('Joining opens at this time. Leave empty to open right away.'),
+                DateTimePicker::make('registration_close_at')
+                    ->label(__('filament.equb_group.registration_close_at'))
+                    ->nullable()
+                    ->helperText('Joining closes at this time. Leave empty to keep it open.'),
                 DateTimePicker::make('equb_start_date')
                     ->label(__('filament.equb_group.equb_start_date'))
                     ->disabled(fn ($record) => $record && ! in_array($record->status, [
