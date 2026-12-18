@@ -32,6 +32,9 @@ enum EqubPaymentMethod: string
     // Awash Bank: merchant debit request approved on the member's phone.
     case Awash = 'awash';
 
+    // YagoutPay: hosted checkout (Telebirr, CBE MB and more) inside the app.
+    case YagoutPay = 'yagoutpay';
+
     // ----- Retired -----------------------------------------------------
 
     /**

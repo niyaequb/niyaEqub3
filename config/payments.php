@@ -5,6 +5,7 @@ use App\Services\Payments\Gateways\CbeGateway;
 use App\Services\Payments\Gateways\DashenGateway;
 use App\Services\Payments\Gateways\HijraGateway;
 use App\Services\Payments\Gateways\NpgGateway;
+use App\Services\Payments\Gateways\YagoutPayGateway;
 
 return [
 
@@ -182,6 +183,33 @@ return [
             'channels' => ['mobile'],
             'listed_setting' => 'AWASH_SHOW_IN_APPS',
             'signature_headers' => ['x-awash-signature'],
+        ],
+
+        /*
+        | YagoutPay: hosted checkout (Telebirr, CBE MB, Awash and more).
+        |
+        | Same flow as EthSwitch (kind web_checkout), so the phone app opens it
+        | in the same in-app payment screen with no new release: we create a
+        | checkout session, the member pays on YagoutPay's page, is sent back
+        | to /payment/yagoutpay/return, and we confirm with the status API
+        | before crediting. Settings: YAGOUTPAY_BASE_URL (sandbox or live),
+        | YAGOUTPAY_CLIENT_ID, YAGOUTPAY_CLIENT_SECRET, optional
+        | YAGOUTPAY_WEBHOOK_SECRET. See YagoutPayGateway and
+        | YagoutPay/YAGOUTPAY_INTEGRATION.md.
+        |
+        | Hidden from the apps while YAGOUTPAY_SHOW_IN_APPS=off;
+        | yagoutpay:test still works.
+        */
+        'yagoutpay' => [
+            'class' => YagoutPayGateway::class,
+            'name' => 'YagoutPay',
+            'env_prefix' => 'YAGOUTPAY',
+            'client' => [
+                'kind' => 'web_checkout',
+            ],
+            'channels' => ['mobile'],
+            'listed_setting' => 'YAGOUTPAY_SHOW_IN_APPS',
+            'signature_headers' => ['x-yagoutpay-signature'],
         ],
 
         /*
